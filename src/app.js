@@ -1,6 +1,7 @@
 import express from 'express';
 import session from 'express-session';
 import cookieParser from 'cookie-parser';
+import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -15,6 +16,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config();
 
+const isProd = process.env.NODE_ENV === 'production';
+if (isProd && (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.trim().length < 16)) {
+  throw new Error('SESSION_SECRET must be set (>= 16 chars) in production mode');
+}
+const sessionSecret = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -28,13 +35,13 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(
   session({
-    name: process.env.NODE_ENV === 'production' ? '__Host-ryu_admin_sid' : 'ryu_admin_sid',
-    secret: process.env.SESSION_SECRET || 'ryubreed-secret-key-prod',
+    name: isProd ? '__Host-ryu_admin_sid' : 'ryu_admin_sid',
+    secret: sessionSecret,
     resave: false,
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: isProd,
       sameSite: 'lax',
       maxAge: 2 * 60 * 60 * 1000, // 2-hour session timeout
     },

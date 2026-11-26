@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import Modal from '../components/Modal.jsx';
 import { Search, UserCheck, Shield, Clock, AlertTriangle, Check, Copy, MoreVertical } from 'lucide-react';
 
-export default function InstitutesView({ institutes = [], onRefresh, onAction, loading, error, successMsg }) {
+export default function InstitutesView({ institutes = [], plans = [], onRefresh, onAction, loading, error, successMsg }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedInstitute, setSelectedInstitute] = useState(null);
   const [modalType, setModalType] = useState(null); // 'activate' | 'trial' | 'revoke'
@@ -81,7 +81,7 @@ export default function InstitutesView({ institutes = [], onRefresh, onAction, l
   };
 
   const getStatusBadge = (inst) => {
-    const status = inst.licenseStatus || inst.subscriptionStatus || 'none';
+    const status = (inst.licenseStatus || inst.subscriptionStatus || 'none').toLowerCase();
     if (status === 'active') {
       return (
         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-950/60 text-emerald-400 border border-emerald-800/40 font-mono">
@@ -103,6 +103,13 @@ export default function InstitutesView({ institutes = [], onRefresh, onAction, l
         </span>
       );
     }
+    if (status === 'revoked') {
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-950/60 text-red-400 border border-red-800/40 font-mono">
+          Revoked
+        </span>
+      );
+    }
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-800 text-zinc-400 border border-zinc-700/40 font-mono">
         Inactive
@@ -111,18 +118,34 @@ export default function InstitutesView({ institutes = [], onRefresh, onAction, l
   };
 
   const getPlanBadge = (inst) => {
-    const plan = (inst.planTier || '').toLowerCase();
-    if (plan.includes('smart')) {
+    const rawTier = (inst.planTier || '').toLowerCase();
+    const matched = plans.find((p) => p.id.toLowerCase() === rawTier) ||
+      (rawTier.includes('smart') ? plans.find((p) => p.id === 'smart199') : null) ||
+      (rawTier.includes('core') ? plans.find((p) => p.id === 'core99') : null);
+
+    if (matched) {
+      const isSmart = matched.id.includes('smart');
       return (
-        <span className="text-xs font-medium text-indigo-300 bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-800/30">
-          Smart ₹199
+        <span className={`text-xs font-medium px-2 py-0.5 rounded border ${
+          isSmart
+            ? 'text-indigo-300 bg-indigo-950/40 border-indigo-800/30'
+            : 'text-zinc-300 bg-zinc-800/60 border-zinc-700/30'
+        }`}>
+          {matched.name} ₹{matched.priceINR}
         </span>
       );
     }
-    if (plan.includes('core')) {
+    if (rawTier.includes('smart')) {
+      return (
+        <span className="text-xs font-medium text-indigo-300 bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-800/30">
+          Smart Plan
+        </span>
+      );
+    }
+    if (rawTier.includes('core')) {
       return (
         <span className="text-xs font-medium text-zinc-300 bg-zinc-800/60 px-2 py-0.5 rounded border border-zinc-700/30">
-          Core ₹99
+          Core Plan
         </span>
       );
     }
@@ -303,8 +326,17 @@ export default function InstitutesView({ institutes = [], onRefresh, onAction, l
                 onChange={(e) => setPlanTier(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
               >
-                <option value="smart199">Smart Plan (₹199 / mo)</option>
-                <option value="core99">Core Plan (₹99 / mo)</option>
+                {(plans.length > 0
+                  ? plans
+                  : [
+                      { id: 'smart199', name: 'Smart Plan', priceINR: 199 },
+                      { id: 'core99', name: 'Core Plan', priceINR: 99 },
+                    ]
+                ).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} (₹{p.priceINR} / mo)
+                  </option>
+                ))}
               </select>
             </div>
 

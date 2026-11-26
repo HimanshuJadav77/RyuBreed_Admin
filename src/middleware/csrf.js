@@ -29,6 +29,18 @@ export function csrfProtection(req, res, next) {
     req.headers['csrf-token'];
 
   if (!submittedToken || submittedToken !== req.session.csrfToken) {
+    const expectsJson =
+      req.xhr ||
+      req.headers?.accept?.includes('application/json') ||
+      req.originalUrl?.startsWith('/api/');
+
+    if (expectsJson) {
+      return res.status(403).json({
+        success: false,
+        error: 'Security validation failed: Invalid or missing CSRF token. Please refresh and try again.',
+      });
+    }
+
     return res.status(403).render('login', {
       error: 'Security validation failed: Invalid or missing CSRF token. Please refresh and try again.',
       csrfToken: req.session.csrfToken,
@@ -37,4 +49,3 @@ export function csrfProtection(req, res, next) {
 
   next();
 }
-

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import Modal from '../components/Modal.jsx';
-import { Filter, Calendar, Key, Check, Copy, AlertTriangle, ArrowRight } from 'lucide-react';
+import { Check, Copy, AlertTriangle } from 'lucide-react';
 
-export default function SubscriptionsView({ subscriptions = [], onAction, loading, error, successMsg }) {
+export default function SubscriptionsView({ subscriptions = [], plans = [], onAction, loading, error, successMsg }) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedSub, setSelectedSub] = useState(null);
   const [extendModalOpen, setExtendModalOpen] = useState(false);
@@ -74,6 +74,13 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
         </span>
       );
     }
+    if (s === 'revoked') {
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-950/60 text-red-400 border border-red-800/40 font-mono">
+          Revoked
+        </span>
+      );
+    }
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-800 text-zinc-400 border border-zinc-700/40 font-mono">
         {status || 'Unknown'}
@@ -109,7 +116,7 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
 
       {/* Filter Tabs */}
       <div className="flex items-center gap-2 border-b border-zinc-800/60 pb-3">
-        {['all', 'active', 'trial', 'expired'].map((filter) => (
+        {['all', 'active', 'trial', 'expired', 'revoked'].map((filter) => (
           <button
             key={filter}
             onClick={() => setStatusFilter(filter)}
@@ -150,6 +157,7 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
                   const subId = sub.id || sub._id || 'unknown';
                   const instId = sub.instituteId || sub.userId || '—';
                   const licKey = sub.licenseKey || '—';
+                  const matchedPlan = plans.find((p) => p.id === (sub.planId || sub.planTier));
                   return (
                     <tr key={subId} className="hover:bg-zinc-900/50 transition-colors">
                       <td className="py-3 px-4">
@@ -158,9 +166,12 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
                       </td>
 
                       <td className="py-3 px-4">
-                        <span className="font-mono text-xs uppercase text-zinc-300">
-                          {sub.planTier || sub.planId || 'Standard'}
+                        <span className="font-mono text-xs text-zinc-300">
+                          {matchedPlan?.name || sub.planName || sub.planTier || sub.planId || 'Standard'}
                         </span>
+                        {sub.amount != null && (
+                          <div className="text-[10px] font-mono text-zinc-500 mt-0.5">₹{sub.amount} INR</div>
+                        )}
                       </td>
 
                       <td className="py-3 px-4">{getStatusBadge(sub.status)}</td>
@@ -185,14 +196,14 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
                       <td className="py-3 px-4 font-mono text-[11px] text-zinc-400 tabular-nums">
                         <div>
                           Start:{' '}
-                          {sub.startDate
-                            ? new Date(sub.startDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })
+                          {(sub.startAt || sub.startDate)
+                            ? new Date(sub.startAt || sub.startDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })
                             : '—'}
                         </div>
                         <div className="text-zinc-500">
                           Expires:{' '}
-                          {sub.validUntil || sub.endDate
-                            ? new Date(sub.validUntil || sub.endDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })
+                          {(sub.endAt || sub.validUntil || sub.endDate)
+                            ? new Date(sub.endAt || sub.validUntil || sub.endDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })
                             : '—'}
                         </div>
                       </td>
@@ -219,7 +230,7 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
         isOpen={extendModalOpen}
         onClose={closeExtend}
         title="Extend Subscription License"
-        description={`Add additional days to subscription ${selectedSub?.id || ''}. Updates the cryptographic expiry signature in Firestore and SQLite.`}
+        description={`Add additional days to subscription ${selectedSub?.id || ''}. Updates the expiry timestamp in Firestore and syncs to clients.`}
       >
         <form onSubmit={handleExtendSubmit} className="space-y-4">
           <div>
@@ -227,7 +238,7 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
             <input
               type="number"
               min="1"
-              max="730"
+              max="365"
               required
               value={extendDays}
               onChange={(e) => setExtendDays(Number(e.target.value))}
@@ -240,7 +251,7 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
             <input
               type="text"
               required
-              placeholder="e.g. Compensation for network maintenance window"
+              placeholder="e.g. Compensation for maintenance window"
               value={extendReason}
               onChange={(e) => setExtendReason(e.target.value)}
               className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
@@ -268,4 +279,3 @@ export default function SubscriptionsView({ subscriptions = [], onAction, loadin
     </div>
   );
 }
-

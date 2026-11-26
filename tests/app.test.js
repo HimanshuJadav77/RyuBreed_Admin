@@ -960,3 +960,95 @@ test('REG-IMPL-01: AdminController fails closed when Worker is down without fall
   }
 });
 
+
+test('Step 1 Security & Mapping: CSRF returns JSON 403 on /api/* requests and getDashboard maps totalRevenueINR', async () => {
+  const server = app.listen(0);
+  const port = server.address().port;
+  try {
+    const csrfRes = await fetch(`http://127.0.0.1:${port}/api/plans/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(csrfRes.status, 403);
+    assert.match(csrfRes.headers.get('content-type') || '', /application\/json/);
+    const csrfJson = await csrfRes.json();
+    assert.equal(csrfJson.success, false);
+    assert.match(csrfJson.error, /CSRF/i);
+  } finally {
+    server.close();
+  }
+});
+
+test('AdminController <-> Worker API contract: getDashboard maps totalRevenueINR and activatePlan succeeds via Worker /admin/subscriptions/activate', async () => {
+  const { AdminController } = await import('../src/controllers/admin-controller.js');
+  const http = await import('http');
+  let receivedActivateBody = null;
+
+  const mockWorker = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const bodyText = Buffer.concat(chunks).toString('utf8');
+    res.setHeader('Content-Type', 'application/json');
+
+    if (req.url === '/admin/analytics' && req.method === 'GET') {
+      return res.end(JSON.stringify({
+        success: true,
+        data: {
+          totalInstitutes: 4,
+          activeSubscriptions: 2,
+          activeTrials: 1,
+          expiredSubscriptions: 1,
+          totalRevenueINR: 1599,
+        },
+      }));
+    }
+    if (req.url === '/admin/subscriptions/activate' && req.method === 'POST') {
+      receivedActivateBody = JSON.parse(bodyText);
+      return res.end(JSON.stringify({
+        success: true,
+        data: { subscriptionId: 'sub_mock_1', planId: receivedActivateBody.planTier, status: 'active' },
+      }));
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ success: false, error: { message: 'Not found' } }));
+  });
+
+  await new Promise((resolve) => mockWorker.listen(0, '127.0.0.1', resolve));
+  const workerPort = mockWorker.address().port;
+
+  // Point AdminController's module-level workerClient isn't dynamically swapped if already constructed,
+  // unless WORKER_API_URL is read dynamically via getter (which WorkerApiClient.baseUrl DOES!).
+  const origWorkerUrl = process.env.WORKER_API_URL;
+  process.env.WORKER_API_URL = `http://127.0.0.1:${workerPort}`;
+
+  try {
+    let jsonDashboard = null;
+    await AdminController.getDashboard(
+      { xhr: true, headers: { accept: 'application/json' }, baseUrl: '/api', session: { adminUser: { uid: 'admin_1' } } },
+      { json: (payload) => { jsonDashboard = payload; } }
+    );
+    assert.equal(jsonDashboard.success, true);
+    assert.equal(jsonDashboard.data.totalRevenue, 1599, 'Dashboard must map Worker totalRevenueINR to totalRevenue');
+    assert.equal(jsonDashboard.data.activeSubscriptions, 2);
+
+    let jsonActivate = null;
+    await AdminController.activatePlan(
+      {
+        xhr: true,
+        headers: { accept: 'application/json' },
+        baseUrl: '/api',
+        body: { instituteId: 'inst_live_1', planTier: 'smart199', durationMonths: 12, reason: 'Contract' },
+        session: { adminUser: { uid: 'admin_1' } },
+      },
+      { json: (payload) => { jsonActivate = payload; } }
+    );
+    assert.equal(jsonActivate.success, true);
+    assert.equal(receivedActivateBody.instituteId, 'inst_live_1');
+    assert.equal(receivedActivateBody.planTier, 'smart199');
+    assert.equal(receivedActivateBody.durationMonths, 12);
+  } finally {
+    process.env.WORKER_API_URL = origWorkerUrl;
+    mockWorker.close();
+  }
+});

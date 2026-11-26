@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, Sliders, AlertTriangle, ShieldCheck, Zap } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Check, AlertTriangle } from 'lucide-react';
 
 export default function PlansView({ plans = [], onAction, loading, error, successMsg }) {
   const corePlan = plans.find((p) => p.id === 'core99') || {
@@ -32,23 +32,41 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
     ],
   };
 
+  const [coreName, setCoreName] = useState(corePlan.name);
   const [corePrice, setCorePrice] = useState(corePlan.priceINR);
   const [coreAnnualPrice, setCoreAnnualPrice] = useState(corePlan.annualPriceINR);
+  const [coreFeaturesText, setCoreFeaturesText] = useState((corePlan.features || []).join('\n'));
+  const [smartName, setSmartName] = useState(smartPlan.name);
   const [smartPrice, setSmartPrice] = useState(smartPlan.priceINR);
   const [smartAnnualPrice, setSmartAnnualPrice] = useState(smartPlan.annualPriceINR);
+  const [smartFeaturesText, setSmartFeaturesText] = useState((smartPlan.features || []).join('\n'));
   const [submitting, setSubmitting] = useState(false);
+
+  // Sync local form state whenever plans finish loading or update
+  useEffect(() => {
+    setCoreName(corePlan.name);
+    setCorePrice(corePlan.priceINR);
+    setCoreAnnualPrice(corePlan.annualPriceINR);
+    setCoreFeaturesText((corePlan.features || []).join('\n'));
+    setSmartName(smartPlan.name);
+    setSmartPrice(smartPlan.priceINR);
+    setSmartAnnualPrice(smartPlan.annualPriceINR);
+    setSmartFeaturesText((smartPlan.features || []).join('\n'));
+  }, [plans]);
 
   const handleSavePrices = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     try {
       await onAction('/api/plans/update', {
-        coreName: corePlan.name,
+        coreName: coreName.trim() || corePlan.name,
         corePrice: Number(corePrice),
         coreAnnualPrice: Number(coreAnnualPrice),
-        smartName: smartPlan.name,
+        coreFeatures: coreFeaturesText.split('\n').map((s) => s.trim()).filter(Boolean),
+        smartName: smartName.trim() || smartPlan.name,
         smartPrice: Number(smartPrice),
         smartAnnualPrice: Number(smartAnnualPrice),
+        smartFeatures: smartFeaturesText.split('\n').map((s) => s.trim()).filter(Boolean),
       });
       setSubmitting(false);
     } catch {
@@ -103,7 +121,7 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
 
             <div className="mt-4 space-y-2.5">
               <div className="text-xs font-medium text-zinc-300 mb-2">Included platform features:</div>
-              {corePlan.features.map((feat, idx) => (
+              {(corePlan.features || []).map((feat, idx) => (
                 <div key={idx} className="flex items-start gap-2 text-xs text-zinc-300">
                   <Check size={14} className="text-zinc-500 mt-0.5 shrink-0" />
                   <span>{feat}</span>
@@ -138,7 +156,7 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
 
             <div className="mt-4 space-y-2.5">
               <div className="text-xs font-medium text-zinc-300 mb-2">Full academic & growth suite:</div>
-              {smartPlan.features.map((feat, idx) => (
+              {(smartPlan.features || []).map((feat, idx) => (
                 <div key={idx} className="flex items-start gap-2 text-xs text-zinc-200">
                   <Check size={14} className="text-indigo-400 mt-0.5 shrink-0" />
                   <span>{feat}</span>
@@ -153,17 +171,27 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
         </div>
       </div>
 
-      {/* Price Configuration Form */}
+      {/* Price & Plan Configuration Form */}
       <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-6">
-        <h3 className="text-sm font-semibold text-zinc-200 mb-1">Adjust authoritative live rates</h3>
+        <h3 className="text-sm font-semibold text-zinc-200 mb-1">Adjust authoritative live plans</h3>
         <p className="text-xs text-zinc-400 mb-4">
-          Updating rates automatically propagates to Cloudflare Worker, Razorpay order calculations, and the Flutter client settings view.
+          Updating names, rates, or features propagates immediately to Cloudflare Worker, Razorpay order calculations, and Flutter clients.
         </p>
 
-        <form onSubmit={handleSavePrices} className="space-y-4 max-w-2xl">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <form onSubmit={handleSavePrices} className="space-y-4 max-w-3xl">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Core Plan monthly rate (₹)</label>
+              <label className="block text-xs font-medium text-zinc-300 mb-1">Core Plan title</label>
+              <input
+                type="text"
+                required
+                value={coreName}
+                onChange={(e) => setCoreName(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-zinc-300 mb-1">Core monthly rate (₹)</label>
               <input
                 type="number"
                 min="1"
@@ -174,7 +202,7 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Core Plan annual rate (₹)</label>
+              <label className="block text-xs font-medium text-zinc-300 mb-1">Core annual rate (₹)</label>
               <input
                 type="number"
                 min="1"
@@ -186,7 +214,17 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Smart Plan monthly rate (₹)</label>
+              <label className="block text-xs font-medium text-zinc-300 mb-1">Smart Plan title</label>
+              <input
+                type="text"
+                required
+                value={smartName}
+                onChange={(e) => setSmartName(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-zinc-300 mb-1">Smart monthly rate (₹)</label>
               <input
                 type="number"
                 min="1"
@@ -197,7 +235,7 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Smart Plan annual rate (₹)</label>
+              <label className="block text-xs font-medium text-zinc-300 mb-1">Smart annual rate (₹)</label>
               <input
                 type="number"
                 min="1"
@@ -209,10 +247,31 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-zinc-300 mb-1">Core features (one per line)</label>
+              <textarea
+                rows={4}
+                value={coreFeaturesText}
+                onChange={(e) => setCoreFeaturesText(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-zinc-300 mb-1">Smart features (one per line)</label>
+              <textarea
+                rows={4}
+                value={smartFeaturesText}
+                onChange={(e) => setSmartFeaturesText(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
           <div className="pt-2 flex justify-end">
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || loading}
               className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition-colors disabled:opacity-50"
             >
               {submitting ? 'Propagating changes...' : 'Save & propagate prices'}
@@ -223,4 +282,3 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
     </div>
   );
 }
-

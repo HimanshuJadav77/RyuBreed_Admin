@@ -90,30 +90,67 @@ export default function App() {
     try {
       if (tab === 'dashboard') {
         const res = await fetch('/api/', { headers: { Accept: 'application/json' } });
+        if (res.status === 401) {
+          await checkSession();
+          return;
+        }
         if (res.ok) {
           const json = await res.json();
           setDashboardData(json.data || {});
+          if (typeof json.data?.workerHealthy === 'boolean') {
+            setWorkerHealthy(json.data.workerHealthy);
+          }
         }
       } else if (tab === 'institutes') {
-        const res = await fetch('/api/institutes', { headers: { Accept: 'application/json' } });
-        if (res.ok) {
-          const json = await res.json();
+        const [instRes, plansRes] = await Promise.all([
+          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
+          fetch('/api/plans', { headers: { Accept: 'application/json' } }),
+        ]);
+        if (instRes.status === 401 || plansRes.status === 401) {
+          await checkSession();
+          return;
+        }
+        if (instRes.ok) {
+          const json = await instRes.json();
           setInstitutes(json.institutes || []);
         }
+        if (plansRes.ok) {
+          const pJson = await plansRes.json();
+          setPlans(pJson.plans || []);
+        }
       } else if (tab === 'subscriptions') {
-        const res = await fetch('/api/subscriptions', { headers: { Accept: 'application/json' } });
-        if (res.ok) {
-          const json = await res.json();
+        const [subRes, plansRes] = await Promise.all([
+          fetch('/api/subscriptions', { headers: { Accept: 'application/json' } }),
+          fetch('/api/plans', { headers: { Accept: 'application/json' } }),
+        ]);
+        if (subRes.status === 401 || plansRes.status === 401) {
+          await checkSession();
+          return;
+        }
+        if (subRes.ok) {
+          const json = await subRes.json();
           setSubscriptions(json.subscriptions || []);
+        }
+        if (plansRes.ok) {
+          const pJson = await plansRes.json();
+          setPlans(pJson.plans || []);
         }
       } else if (tab === 'plans') {
         const res = await fetch('/api/plans', { headers: { Accept: 'application/json' } });
+        if (res.status === 401) {
+          await checkSession();
+          return;
+        }
         if (res.ok) {
           const json = await res.json();
           setPlans(json.plans || []);
         }
       } else if (tab === 'audit') {
         const res = await fetch('/api/audit', { headers: { Accept: 'application/json' } });
+        if (res.status === 401) {
+          await checkSession();
+          return;
+        }
         if (res.ok) {
           const json = await res.json();
           setAuditLogs(json.logs || []);
@@ -124,7 +161,7 @@ export default function App() {
     } finally {
       setTabLoading(false);
     }
-  }, [currentTab]);
+  }, [currentTab, checkSession]);
 
   useEffect(() => {
     if (session?.authenticated) {
@@ -278,6 +315,7 @@ export default function App() {
           {currentTab === 'institutes' && (
             <InstitutesView
               institutes={institutes}
+              plans={plans}
               onRefresh={() => loadTabData('institutes')}
               onAction={handleAction}
               loading={tabLoading}
@@ -289,6 +327,7 @@ export default function App() {
           {currentTab === 'subscriptions' && (
             <SubscriptionsView
               subscriptions={subscriptions}
+              plans={plans}
               onAction={handleAction}
               loading={tabLoading}
               error={tabError}

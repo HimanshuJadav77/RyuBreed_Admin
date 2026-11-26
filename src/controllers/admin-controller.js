@@ -9,6 +9,16 @@ function hasDirectFirestoreAccess() {
   );
 }
 
+function normalizeTimestamp(val) {
+  if (!val) return null;
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number') return new Date(val).toISOString();
+  if (typeof val?.toDate === 'function') return val.toDate().toISOString();
+  if (typeof val?._seconds === 'number') return new Date(val._seconds * 1000).toISOString();
+  if (typeof val?.seconds === 'number') return new Date(val.seconds * 1000).toISOString();
+  return null;
+}
+
 function isJsonRequest(req) {
   if (!req) return false;
   return Boolean(
@@ -27,28 +37,30 @@ export class AdminController {
         const resp = await workerClient.getAnalytics();
         if (resp && resp.success && resp.data) {
           const d = resp.data;
+          let totalUsers = d.totalUsers;
+          if (totalUsers == null && hasDirectFirestoreAccess()) {
+            const usersList = await getAuth().listUsers(1000).catch(() => null);
+            totalUsers = usersList?.users?.length ?? d.totalInstitutes ?? 0;
+          }
+          const payload = {
+            totalUsers: totalUsers ?? 0,
+            totalInstitutes: d.totalInstitutes || 0,
+            activeSubscriptions: d.activeSubscriptions || 0,
+            activeTrials: d.activeTrials || 0,
+            expiredSubscriptions: d.expiredSubscriptions || 0,
+            totalRevenue: d.totalRevenueINR ?? d.totalRevenue ?? 0,
+            workerHealthy: true,
+          };
           if (isJsonRequest(req)) {
             return res.json({
               success: true,
-              data: {
-                totalUsers: d.totalUsers || 0,
-                totalInstitutes: d.totalInstitutes || 0,
-                activeSubscriptions: d.activeSubscriptions || 0,
-                activeTrials: d.activeTrials || 0,
-                expiredSubscriptions: d.expiredSubscriptions || 0,
-                totalRevenue: d.totalRevenue || 0,
-              },
+              data: payload,
               user: req.session.adminUser,
             });
           }
           return res.render('dashboard', {
             title: 'Executive Overview',
-            totalUsers: d.totalUsers || 0,
-            totalInstitutes: d.totalInstitutes || 0,
-            activeSubscriptions: d.activeSubscriptions || 0,
-            activeTrials: d.activeTrials || 0,
-            expiredSubscriptions: d.expiredSubscriptions || 0,
-            totalRevenue: d.totalRevenue || 0,
+            ...payload,
             user: req.session.adminUser,
           });
         }
@@ -200,11 +212,15 @@ export class AdminController {
                 if (licSnap && licSnap.exists) {
                   const lic = licSnap.data();
                   inst.licenseStatus = lic.status || inst.subscriptionStatus;
-                  inst.validUntil = lic.validUntil || inst.validUntil;
+                  inst.validUntil = normalizeTimestamp(lic.validUntil) || normalizeTimestamp(inst.validUntil) || normalizeTimestamp(inst.trialEndsAt);
                   inst.licenseKey = lic.licenseKey || inst.licenseKey;
-                  if (lic.isTrial) inst.licenseStatus = 'trial';
+                  if (lic.isTrial && lic.status !== 'revoked' && lic.status !== 'expired') {
+                    inst.licenseStatus = 'trial';
+                  }
                   if (lic.isLifetime) inst.isLifetime = true;
                   if (lic.planId) inst.planTier = lic.planId;
+                } else {
+                  inst.validUntil = normalizeTimestamp(inst.validUntil) || normalizeTimestamp(inst.trialEndsAt);
                 }
               } catch {
                 // Non-blocking
@@ -275,6 +291,12 @@ export class AdminController {
           }
         }
       }
+
+      subscriptions = subscriptions.map((s) => ({
+        ...s,
+        startAt: normalizeTimestamp(s.startAt || s.startDate),
+        endAt: normalizeTimestamp(s.endAt || s.validUntil || s.endDate),
+      }));
 
       if (isJsonRequest(req)) {
         return res.json({
@@ -518,8 +540,8 @@ export class AdminController {
   static async updatePlans(req, res) {
     try {
       const {
-        corePrice, coreAnnualPrice, coreName,
-        smartPrice, smartAnnualPrice, smartName,
+        corePrice, coreAnnualPrice, coreName, coreFeatures,
+        smartPrice, smartAnnualPrice, smartName, smartFeatures,
       } = req.body;
 
       const pCore = Number(corePrice);
@@ -540,36 +562,64 @@ export class AdminController {
         return res.redirect('/plans?error=Smart+plan+monthly+price+must+be+at+least+Rs+1');
       }
 
+      const defaultCoreFeatures = [
+        'Up to 150 Students',
+        'Up to 10 Batches',
+        'Up to 5 Staff Members',
+        'Attendance & Fee Tracking',
+        'Cloud Sync & Multi-Device Access',
+        'Basic PDF Receipts'
+      ];
+      const defaultSmartFeatures = [
+        'Unlimited Students, Batches & Staff',
+        'Full Academics Hub (Homework & Tests)',
+        'Study Materials & Lesson Plans',
+        'Automated WhatsApp Reports & Queue',
+        'Graphical Performance PDF Reports',
+        'Student ID Cards & Merit Certificates'
+      ];
+
+      let existingPlans = [];
+      try {
+        const currentResp = await workerClient.getPlans();
+        if (currentResp?.success && Array.isArray(currentResp.plans)) {
+          existingPlans = currentResp.plans;
+        }
+      } catch {
+        // Ignore; updatePlans below enforces fail-closed Worker availability
+      }
+
+      const existingCore = existingPlans.find((p) => p.id === 'core99');
+      const existingSmart = existingPlans.find((p) => p.id === 'smart199');
+      const normalizeFeatures = (input, existing, fallback) => {
+        if (Array.isArray(input) && input.length > 0) {
+          return input.map((f) => String(f).trim()).filter(Boolean);
+        }
+        if (typeof input === 'string' && input.trim().length > 0) {
+          return input.split('\n').map((f) => f.trim()).filter(Boolean);
+        }
+        if (Array.isArray(existing?.features) && existing.features.length > 0) {
+          return existing.features;
+        }
+        return fallback;
+      };
+
       const updatedPlans = [
         {
           id: 'core99',
-          name: coreName?.trim() || 'Core Plan',
+          name: coreName?.trim() || existingCore?.name || 'Core Plan',
           priceINR: Math.round(pCore),
           annualPriceINR: isNaN(pCoreAnnual) || pCoreAnnual < 1 ? Math.round(pCore * 12) : Math.round(pCoreAnnual),
-          durationDays: 30,
-          features: [
-            'Up to 150 Students',
-            'Up to 10 Batches',
-            'Up to 5 Staff Members',
-            'Attendance & Fee Tracking',
-            'Cloud Sync & Multi-Device Access',
-            'Basic PDF Receipts'
-          ]
+          durationDays: existingCore?.durationDays || 30,
+          features: normalizeFeatures(coreFeatures, existingCore, defaultCoreFeatures),
         },
         {
           id: 'smart199',
-          name: smartName?.trim() || 'Smart Plan',
+          name: smartName?.trim() || existingSmart?.name || 'Smart Plan',
           priceINR: Math.round(pSmart),
           annualPriceINR: isNaN(pSmartAnnual) || pSmartAnnual < 1 ? Math.round(pSmart * 12) : Math.round(pSmartAnnual),
-          durationDays: 30,
-          features: [
-            'Unlimited Students, Batches & Staff',
-            'Full Academics Hub (Homework & Tests)',
-            'Study Materials & Lesson Plans',
-            'Automated WhatsApp Reports & Queue',
-            'Graphical Performance PDF Reports',
-            'Student ID Cards & Merit Certificates'
-          ]
+          durationDays: existingSmart?.durationDays || 30,
+          features: normalizeFeatures(smartFeatures, existingSmart, defaultSmartFeatures),
         }
       ];
 
