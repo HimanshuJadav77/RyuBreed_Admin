@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import authRoutes from './routes/auth.js';
 import adminRoutes from './routes/admin.js';
+import { PersistentSessionStore } from './middleware/persistent-session-store.js';
 
 import { csrfProtection } from './middleware/csrf.js';
 
@@ -33,17 +34,24 @@ app.set('trust proxy', 1);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
+const sessionStore = new PersistentSessionStore({
+  persistFile: !isTestEnv,
+});
+
 app.use(
   session({
     name: isProd ? '__Host-ryu_admin_sid' : 'ryu_admin_sid',
     secret: sessionSecret,
+    store: sessionStore,
     resave: false,
     saveUninitialized: false,
+    rolling: true,
     cookie: {
       httpOnly: true,
       secure: isProd,
       sameSite: 'lax',
-      maxAge: 2 * 60 * 60 * 1000, // 2-hour session timeout
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7-day persistent session across restarts
     },
   })
 );

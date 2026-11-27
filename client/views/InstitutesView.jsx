@@ -4,18 +4,26 @@ import { Search, UserCheck, Shield, Clock, AlertTriangle, Check, Copy, MoreVerti
 
 export default function InstitutesView({ institutes = [], plans = [], onRefresh, onAction, loading, error, successMsg }) {
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [selectedInstitute, setSelectedInstitute] = useState(null);
   const [modalType, setModalType] = useState(null); // 'activate' | 'trial' | 'revoke'
   const [copiedId, setCopiedId] = useState(null);
 
+  const activePlans = plans.filter((p) => p.isActive !== false && !p.archived);
+  const defaultPlanId = activePlans[0]?.id || plans[0]?.id || '';
+
   // Form states
-  const [planTier, setPlanTier] = useState('smart199');
+  const [planTier, setPlanTier] = useState(defaultPlanId);
   const [durationMonths, setDurationMonths] = useState(12);
-  const [trialDays, setTrialDays] = useState(14);
+  const [trialDays, setTrialDays] = useState(7);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const filtered = institutes.filter((inst) => {
+    const instStatus = (inst.licenseStatus || inst.subscriptionStatus || 'unsubscribed').toLowerCase();
+    if (statusFilter !== 'all' && instStatus !== statusFilter) {
+      return false;
+    }
     if (!searchTerm) return true;
     const term = searchTerm.toLowerCase();
     return (
@@ -36,10 +44,11 @@ export default function InstitutesView({ institutes = [], plans = [], onRefresh,
     setModalType(type);
     setReason('');
     if (type === 'activate') {
-      setPlanTier('smart199');
+      const currentPlan = activePlans.find((p) => p.id.toLowerCase() === (inst.planTier || '').toLowerCase());
+      setPlanTier(currentPlan?.id || activePlans[0]?.id || plans[0]?.id || '');
       setDurationMonths(12);
     } else if (type === 'trial') {
-      setTrialDays(14);
+      setTrialDays(7);
     }
   };
 
@@ -119,37 +128,25 @@ export default function InstitutesView({ institutes = [], plans = [], onRefresh,
 
   const getPlanBadge = (inst) => {
     const rawTier = (inst.planTier || '').toLowerCase();
-    const matched = plans.find((p) => p.id.toLowerCase() === rawTier) ||
-      (rawTier.includes('smart') ? plans.find((p) => p.id === 'smart199') : null) ||
-      (rawTier.includes('core') ? plans.find((p) => p.id === 'core99') : null);
+    const matched = plans.find((p) => p.id.toLowerCase() === rawTier);
 
     if (matched) {
-      const isSmart = matched.id.includes('smart');
+      const symbol = matched.currencySymbol || '₹';
+      const price = matched.price ?? matched.priceINR;
       return (
-        <span className={`text-xs font-medium px-2 py-0.5 rounded border ${
-          isSmart
-            ? 'text-indigo-300 bg-indigo-950/40 border-indigo-800/30'
-            : 'text-zinc-300 bg-zinc-800/60 border-zinc-700/30'
-        }`}>
-          {matched.name} ₹{matched.priceINR}
+        <span className="text-xs font-medium px-2 py-0.5 rounded border text-indigo-300 bg-indigo-950/40 border-indigo-800/30">
+          {matched.name}{price !== undefined ? ` • ${symbol}${price}` : ''}
         </span>
       );
     }
-    if (rawTier.includes('smart')) {
+    if (rawTier) {
       return (
-        <span className="text-xs font-medium text-indigo-300 bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-800/30">
-          Smart Plan
+        <span className="text-xs font-medium text-zinc-300 bg-zinc-800/60 px-2 py-0.5 rounded border border-zinc-700/30 font-mono">
+          {inst.planTier}
         </span>
       );
     }
-    if (rawTier.includes('core')) {
-      return (
-        <span className="text-xs font-medium text-zinc-300 bg-zinc-800/60 px-2 py-0.5 rounded border border-zinc-700/30">
-          Core Plan
-        </span>
-      );
-    }
-    return <span className="text-xs text-zinc-500 font-mono">No Plan</span>;
+    return <span className="text-xs text-zinc-500 font-mono">No Active Plan</span>;
   };
 
   return (
@@ -180,18 +177,43 @@ export default function InstitutesView({ institutes = [], plans = [], onRefresh,
 
       {/* Search & Actions Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-          <input
-            type="text"
-            placeholder="Search by name, email, or UID..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-9 pr-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500 transition-colors"
-          />
+        <div className="flex flex-col sm:flex-row gap-2 flex-1">
+          <div className="relative flex-1 max-w-md">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+            <input
+              type="text"
+              placeholder="Search by name, email, or UID..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-9 pr-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500 transition-colors"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-300 focus:outline-none focus:border-indigo-500"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="trial">Trial</option>
+            <option value="expired">Expired</option>
+            <option value="revoked">Revoked</option>
+            <option value="unsubscribed">Unsubscribed</option>
+          </select>
         </div>
-        <div className="text-xs text-zinc-500 font-mono self-center">
-          Showing {filtered.length} of {institutes.length} institutes
+        <div className="flex items-center gap-3 self-center">
+          <span className="text-xs text-zinc-500 font-mono">
+            Showing {filtered.length} of {institutes.length} institutes
+          </span>
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-300"
+            >
+              Refresh
+            </button>
+          )}
         </div>
       </div>
 
@@ -324,19 +346,22 @@ export default function InstitutesView({ institutes = [], plans = [], onRefresh,
               <select
                 value={planTier}
                 onChange={(e) => setPlanTier(e.target.value)}
+                required
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
               >
-                {(plans.length > 0
-                  ? plans
-                  : [
-                      { id: 'smart199', name: 'Smart Plan', priceINR: 199 },
-                      { id: 'core99', name: 'Core Plan', priceINR: 99 },
-                    ]
-                ).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (₹{p.priceINR} / mo)
-                  </option>
-                ))}
+                {activePlans.length === 0 ? (
+                  <option value="">No active plans configured</option>
+                ) : (
+                  activePlans.map((p) => {
+                    const symbol = p.currencySymbol || '₹';
+                    const price = p.price ?? p.priceINR ?? 0;
+                    return (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({symbol}{price} / {p.durationDays || 30}d)
+                      </option>
+                    );
+                  })
+                )}
               </select>
             </div>
 

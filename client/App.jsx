@@ -229,22 +229,25 @@ export default function App() {
   };
 
   // Perform Mutation Action
-  const handleAction = async (endpoint, payload) => {
+  const handleAction = async (endpoint, payload, method = 'POST') => {
     setTabError(null);
     setSuccessMsg(null);
     const csrfToken = session?.csrfToken;
 
+    const upperMethod = (method || 'POST').toUpperCase();
     const res = await fetch(endpoint, {
-      method: 'POST',
+      method: upperMethod,
       headers: {
         'Content-Type': 'application/json',
         'x-csrf-token': csrfToken,
         Accept: 'application/json',
       },
-      body: JSON.stringify({
-        ...payload,
-        _csrf: csrfToken,
-      }),
+      body: upperMethod === 'GET' || upperMethod === 'HEAD'
+        ? undefined
+        : JSON.stringify({
+            ...(payload || {}),
+            _csrf: csrfToken,
+          }),
     });
 
     const data = await res.json();
@@ -255,7 +258,6 @@ export default function App() {
     }
 
     setSuccessMsg(data.message || 'Operation executed successfully.');
-    // Reload active tab data to refresh UI state immediately
     await loadTabData(currentTab);
     return data;
   };

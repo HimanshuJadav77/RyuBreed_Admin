@@ -1,6 +1,6 @@
 import React from 'react';
 import MetricCard from '../components/MetricCard.jsx';
-import { ArrowUpRight, ShieldCheck, Zap, AlertCircle, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, ShieldCheck, Zap, RefreshCw } from 'lucide-react';
 
 export default function DashboardView({ data, onNavigate, onRefresh, loading }) {
   const {
@@ -8,8 +8,13 @@ export default function DashboardView({ data, onNavigate, onRefresh, loading }) 
     activeSubscriptions = 0,
     activeTrials = 0,
     expiredSubscriptions = 0,
+    revokedSubscriptions = 0,
+    unsubscribedInstitutes = 0,
+    trialsExpiringSoon = 0,
     totalRevenue = 0,
-    totalUsers = 0,
+    activePlansCount = 0,
+    totalPlansCount = 0,
+    planDistribution = [],
   } = data || {};
 
   return (
@@ -19,7 +24,7 @@ export default function DashboardView({ data, onNavigate, onRefresh, loading }) 
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Executive overview</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Real-time subscriber distribution, revenue, and multi-tenant quotas.
+            Real-time subscriber distribution, revenue, dynamic plans, and daily backup controls.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -39,65 +44,78 @@ export default function DashboardView({ data, onNavigate, onRefresh, loading }) 
         <MetricCard
           label="Total institutes"
           value={totalInstitutes}
-          note="Registered academy tenants"
+          note={`${unsubscribedInstitutes} unsubscribed • ${revokedSubscriptions} revoked`}
         />
         <MetricCard
           label="Active subscriptions"
           value={activeSubscriptions}
-          note="Core & Smart active tiers"
+          note={`${activePlansCount} active plan(s) of ${totalPlansCount} total`}
           highlight={true}
         />
         <MetricCard
           label="Active trials"
           value={activeTrials}
-          note="Evaluation tier access"
+          note={trialsExpiringSoon > 0 ? `${trialsExpiringSoon} expiring within 7 days` : '7-day one-time evaluation'}
         />
         <MetricCard
           label="Total platform revenue"
           value={totalRevenue}
           formatCurrency={true}
-          note="Cumulative Razorpay settlement"
+          note="Verified Razorpay settlements"
         />
       </div>
 
-      {/* Second Row: System Architecture & Quick Routing */}
+      {/* Second Row: Live Plan Distribution & Quick Routing */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Architecture & Quotas panel */}
+        {/* Live Dynamic Plan Distribution & Safeguards */}
         <div className="lg:col-span-2 rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-zinc-200">System architecture & safeguards</h2>
-            <span className="text-[11px] font-mono text-zinc-500">Spark Plan • Zero Cloud Functions</span>
+            <h2 className="text-sm font-semibold text-zinc-200">Active subscriptions by dynamic plan</h2>
+            <span className="text-[11px] font-mono text-zinc-500">Database-Driven Entitlements</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          {planDistribution && planDistribution.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {planDistribution.map((item) => (
+                <div
+                  key={item.planId}
+                  className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50 flex items-center justify-between"
+                >
+                  <div>
+                    <div className="text-zinc-200 font-medium">{item.planName || item.planId}</div>
+                    <div className="text-[10px] font-mono text-zinc-500">{item.planId}</div>
+                  </div>
+                  <div className="text-lg font-bold font-mono text-indigo-300 tabular-nums">
+                    {item.count}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-4 rounded-lg border border-zinc-800/60 bg-zinc-900/40 text-xs text-zinc-500">
+              No active subscriber plan counts recorded yet.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2 border-t border-zinc-800/60">
             <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50 space-y-1">
               <div className="flex items-center gap-1.5 text-zinc-300 font-medium">
                 <ShieldCheck size={14} className="text-emerald-400" />
-                <span>Fail-closed licensing (REG-IMPL-01)</span>
+                <span>Signed daily license cache</span>
               </div>
               <p className="text-[11px] text-zinc-500 leading-relaxed">
-                All plan mutations route strictly through the authoritative Worker API.
+                Clients verify at most once daily via Worker and enforce exact expiry locally.
               </p>
             </div>
 
             <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50 space-y-1">
               <div className="flex items-center gap-1.5 text-zinc-300 font-medium">
                 <Zap size={14} className="text-indigo-400" />
-                <span>Dual offline SQLite synchronization</span>
+                <span>Daily backup/restore protection</span>
               </div>
               <p className="text-[11px] text-zinc-500 leading-relaxed">
-                Local-first caching with automatic cloud pull upon login & restore.
+                Combined cloud backup & restore operations are authoritatively bounded per institute per day.
               </p>
-            </div>
-          </div>
-
-          <div className="pt-2 border-t border-zinc-800/60">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-zinc-400 gap-2">
-              <span>Platform subscriber quotas</span>
-              <div className="flex items-center gap-4 text-xs font-mono">
-                <span className="text-zinc-300">Core: <strong className="text-zinc-100 font-semibold">150</strong> students / <strong className="text-zinc-100 font-semibold">10</strong> batches</span>
-                <span className="text-zinc-300">Smart: <strong className="text-indigo-300 font-semibold">Unlimited</strong></span>
-              </div>
             </div>
           </div>
         </div>
@@ -106,7 +124,7 @@ export default function DashboardView({ data, onNavigate, onRefresh, loading }) 
         <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-5 space-y-4 flex flex-col justify-between">
           <div>
             <h2 className="text-sm font-semibold text-zinc-200 mb-1">Quick management</h2>
-            <p className="text-xs text-zinc-500 mb-4">Direct shortcuts to critical workflows.</p>
+            <p className="text-xs text-zinc-500 mb-4">Direct shortcuts to live backend workflows.</p>
 
             <div className="space-y-2">
               <button
@@ -121,7 +139,7 @@ export default function DashboardView({ data, onNavigate, onRefresh, loading }) 
                 onClick={() => onNavigate('plans')}
                 className="w-full flex items-center justify-between p-2.5 rounded-lg border border-zinc-800/60 bg-zinc-900/60 text-xs font-medium text-zinc-200 hover:bg-zinc-800 hover:text-white transition-colors"
               >
-                <span>Configure pricing tiers</span>
+                <span>Dynamic plan CRUD</span>
                 <ArrowUpRight size={14} className="text-zinc-400" />
               </button>
 
@@ -137,7 +155,7 @@ export default function DashboardView({ data, onNavigate, onRefresh, loading }) 
 
           <div className="text-[11px] text-zinc-500 font-mono pt-3 border-t border-zinc-800/60">
             {expiredSubscriptions > 0 ? (
-              <span className="text-amber-400">{expiredSubscriptions} expired subscription(s) pending renewal.</span>
+              <span className="text-amber-400">{expiredSubscriptions} expired subscription(s) recorded.</span>
             ) : (
               <span className="text-zinc-500">All current subscriptions in good standing.</span>
             )}
@@ -147,4 +165,3 @@ export default function DashboardView({ data, onNavigate, onRefresh, loading }) 
     </div>
   );
 }
-

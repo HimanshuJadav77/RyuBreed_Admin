@@ -48,7 +48,15 @@ export class AdminController {
             activeSubscriptions: d.activeSubscriptions || 0,
             activeTrials: d.activeTrials || 0,
             expiredSubscriptions: d.expiredSubscriptions || 0,
+            revokedSubscriptions: d.revokedSubscriptions || 0,
+            unsubscribedInstitutes: d.unsubscribedInstitutes || 0,
+            trialsExpiringSoon: d.trialsExpiringSoon || 0,
             totalRevenue: d.totalRevenueINR ?? d.totalRevenue ?? 0,
+            revenueByCurrency: d.revenueByCurrency || {},
+            verifiedPaymentsCount: d.verifiedPaymentsCount || 0,
+            activePlansCount: d.activePlansCount || 0,
+            totalPlansCount: d.totalPlansCount || 0,
+            planDistribution: d.planDistribution || [],
             workerHealthy: true,
           };
           if (isJsonRequest(req)) {
@@ -398,12 +406,25 @@ export class AdminController {
   }
 
   static async activatePlan(req, res) {
-    const { instituteId, planTier, durationMonths, reason } = req.body;
+    const { instituteId, planTier, planId, durationMonths, durationDays, reason } = req.body;
+    const selectedPlanId = planId || planTier;
     try {
       if (!instituteId) {
         throw new Error('Institute ID is required');
       }
-      await workerClient.activatePlan(instituteId, planTier, Number(durationMonths), reason, null);
+      if (!selectedPlanId) {
+        throw new Error('Plan selection is required');
+      }
+      if (durationDays !== undefined && Number(durationDays) > 0) {
+        await workerClient.callWorker('/admin/subscriptions/activate', 'POST', {
+          instituteId,
+          planTier: selectedPlanId,
+          durationDays: Number(durationDays),
+          reason,
+        });
+      } else {
+        await workerClient.activatePlan(instituteId, selectedPlanId, Number(durationMonths || 12), reason, null);
+      }
       if (isJsonRequest(req)) {
         return res.json({ success: true, message: 'Plan activated and synchronized successfully' });
       }
@@ -459,51 +480,30 @@ export class AdminController {
 
   static async getPlans(req, res) {
     try {
-      let plans = [
-        {
-          id: 'core99',
-          name: 'Core Plan',
-          priceINR: 99,
-          annualPriceINR: 948,
-          durationDays: 30,
-          features: [
-            'Up to 150 Students',
-            'Up to 10 Batches',
-            'Up to 5 Staff Members',
-            'Attendance & Fee Tracking',
-            'Cloud Sync & Multi-Device Access',
-            'Basic PDF Receipts'
-          ]
-        },
-        {
-          id: 'smart199',
-          name: 'Smart Plan',
-          priceINR: 199,
-          annualPriceINR: 1908,
-          durationDays: 30,
-          features: [
-            'Unlimited Students, Batches & Staff',
-            'Full Academics Hub (Homework & Tests)',
-            'Study Materials & Lesson Plans',
-            'Automated WhatsApp Reports & Queue',
-            'Graphical Performance PDF Reports',
-            'Student ID Cards & Merit Certificates'
-          ]
-        }
-      ];
+      let plans = [];
+      let plansVersion = 1;
+      let loadError = null;
 
       try {
         const resp = await workerClient.getPlans();
         if (resp && resp.success && Array.isArray(resp.plans)) {
           plans = resp.plans;
+          plansVersion = resp.plansVersion || 1;
         }
-      } catch {
+      } catch (workerErr) {
         if (hasDirectFirestoreAccess()) {
-          const db = getFirestore();
-          const doc = await db.doc('system_config/plans').get();
-          if (doc.exists && Array.isArray(doc.data().plans)) {
-            plans = doc.data().plans;
+          try {
+            const db = getFirestore();
+            const doc = await db.doc('system_config/plans').get();
+            if (doc.exists && Array.isArray(doc.data()?.plans)) {
+              plans = doc.data().plans;
+              plansVersion = doc.data().plansVersion || 1;
+            }
+          } catch (fsErr) {
+            loadError = fsErr.message;
           }
+        } else {
+          loadError = workerErr.message;
         }
       }
 
@@ -511,6 +511,8 @@ export class AdminController {
         return res.json({
           success: true,
           plans,
+          plansVersion,
+          ...(loadError ? { warning: loadError } : {}),
           user: req.session.adminUser,
         });
       }
@@ -518,10 +520,11 @@ export class AdminController {
       return res.render('plans', {
         title: 'Subscription Plans Management',
         plans,
+        plansVersion,
         user: req.session.adminUser,
         csrfToken: req.csrfToken ? req.csrfToken() : '',
         success: req.query.success,
-        error: req.query.error,
+        error: req.query.error || loadError,
       });
     } catch (e) {
       if (isJsonRequest(req)) {
@@ -537,8 +540,102 @@ export class AdminController {
     }
   }
 
+  static async createPlan(req, res) {
+    try {
+      const resp = await workerClient.createPlan(req.body);
+      return res.status(201).json({
+        success: true,
+        plan: resp.plan,
+        plans: resp.plans,
+        plansVersion: resp.plansVersion,
+        message: resp.message || 'Plan created successfully',
+      });
+    } catch (e) {
+      console.error('[AdminController] createPlan error:', e.message);
+      return res.status(400).json({ success: false, error: 'Worker subscription API error: ' + e.message });
+    }
+  }
+
+  static async updatePlanById(req, res) {
+    try {
+      const { planId } = req.params;
+      const resp = await workerClient.updatePlan(planId, req.body);
+      return res.json({
+        success: true,
+        plan: resp.plan,
+        plans: resp.plans,
+        plansVersion: resp.plansVersion,
+        message: resp.message || 'Plan updated successfully',
+      });
+    } catch (e) {
+      console.error('[AdminController] updatePlanById error:', e.message);
+      return res.status(400).json({ success: false, error: 'Worker subscription API error: ' + e.message });
+    }
+  }
+
+  static async duplicatePlan(req, res) {
+    try {
+      const { planId } = req.params;
+      const resp = await workerClient.duplicatePlan(planId, req.body || {});
+      return res.status(201).json({
+        success: true,
+        plan: resp.plan,
+        plans: resp.plans,
+        plansVersion: resp.plansVersion,
+        message: resp.message || 'Plan duplicated successfully',
+      });
+    } catch (e) {
+      console.error('[AdminController] duplicatePlan error:', e.message);
+      return res.status(400).json({ success: false, error: 'Worker subscription API error: ' + e.message });
+    }
+  }
+
+  static async setPlanStatus(req, res) {
+    try {
+      const { planId } = req.params;
+      const resp = await workerClient.setPlanStatus(planId, req.body || {});
+      return res.json({
+        success: true,
+        plan: resp.plan,
+        plans: resp.plans,
+        plansVersion: resp.plansVersion,
+        message: resp.message || 'Plan status updated',
+      });
+    } catch (e) {
+      console.error('[AdminController] setPlanStatus error:', e.message);
+      return res.status(400).json({ success: false, error: 'Worker subscription API error: ' + e.message });
+    }
+  }
+
+  static async deletePlan(req, res) {
+    try {
+      const { planId } = req.params;
+      const archiveOnly = req.query.archive === 'true' || req.body?.archiveOnly === true;
+      const resp = await workerClient.deletePlan(planId, archiveOnly);
+      return res.json({
+        success: true,
+        action: resp.action,
+        plans: resp.plans,
+        plansVersion: resp.plansVersion,
+        message: resp.message || 'Plan removed successfully',
+      });
+    } catch (e) {
+      console.error('[AdminController] deletePlan error:', e.message);
+      return res.status(400).json({ success: false, error: 'Worker subscription API error: ' + e.message });
+    }
+  }
+
   static async updatePlans(req, res) {
     try {
+      // Support full dynamic array payload directly OR legacy form payload
+      if (Array.isArray(req.body?.plans) && req.body.plans.length > 0) {
+        await workerClient.updatePlans(req.body.plans);
+        if (isJsonRequest(req)) {
+          return res.json({ success: true, message: 'Plans updated successfully' });
+        }
+        return res.redirect('/plans?success=Plans+updated+successfully!');
+      }
+
       const {
         corePrice, coreAnnualPrice, coreName, coreFeatures,
         smartPrice, smartAnnualPrice, smartName, smartFeatures,
@@ -551,33 +648,16 @@ export class AdminController {
 
       if (isNaN(pCore) || pCore < 1) {
         if (isJsonRequest(req)) {
-          return res.status(400).json({ success: false, error: 'Core plan monthly price must be at least Rs 1' });
+          return res.status(400).json({ success: false, error: 'Core plan monthly price must be at least 1' });
         }
-        return res.redirect('/plans?error=Core+plan+monthly+price+must+be+at+least+Rs+1');
+        return res.redirect('/plans?error=Core+plan+monthly+price+must+be+at+least+1');
       }
       if (isNaN(pSmart) || pSmart < 1) {
         if (isJsonRequest(req)) {
-          return res.status(400).json({ success: false, error: 'Smart plan monthly price must be at least Rs 1' });
+          return res.status(400).json({ success: false, error: 'Smart plan monthly price must be at least 1' });
         }
-        return res.redirect('/plans?error=Smart+plan+monthly+price+must+be+at+least+Rs+1');
+        return res.redirect('/plans?error=Smart+plan+monthly+price+must+be+at+least+1');
       }
-
-      const defaultCoreFeatures = [
-        'Up to 150 Students',
-        'Up to 10 Batches',
-        'Up to 5 Staff Members',
-        'Attendance & Fee Tracking',
-        'Cloud Sync & Multi-Device Access',
-        'Basic PDF Receipts'
-      ];
-      const defaultSmartFeatures = [
-        'Unlimited Students, Batches & Staff',
-        'Full Academics Hub (Homework & Tests)',
-        'Study Materials & Lesson Plans',
-        'Automated WhatsApp Reports & Queue',
-        'Graphical Performance PDF Reports',
-        'Student ID Cards & Merit Certificates'
-      ];
 
       let existingPlans = [];
       try {
@@ -591,36 +671,39 @@ export class AdminController {
 
       const existingCore = existingPlans.find((p) => p.id === 'core99');
       const existingSmart = existingPlans.find((p) => p.id === 'smart199');
-      const normalizeFeatures = (input, existing, fallback) => {
+      const normalizeFeatures = (input, existing) => {
         if (Array.isArray(input) && input.length > 0) {
           return input.map((f) => String(f).trim()).filter(Boolean);
         }
         if (typeof input === 'string' && input.trim().length > 0) {
           return input.split('\n').map((f) => f.trim()).filter(Boolean);
         }
-        if (Array.isArray(existing?.features) && existing.features.length > 0) {
-          return existing.features;
-        }
-        return fallback;
+        return existing?.features || [];
       };
 
       const updatedPlans = [
         {
+          ...existingCore,
           id: 'core99',
           name: coreName?.trim() || existingCore?.name || 'Core Plan',
+          price: Math.round(pCore),
           priceINR: Math.round(pCore),
+          annualPrice: isNaN(pCoreAnnual) || pCoreAnnual < 1 ? Math.round(pCore * 12) : Math.round(pCoreAnnual),
           annualPriceINR: isNaN(pCoreAnnual) || pCoreAnnual < 1 ? Math.round(pCore * 12) : Math.round(pCoreAnnual),
           durationDays: existingCore?.durationDays || 30,
-          features: normalizeFeatures(coreFeatures, existingCore, defaultCoreFeatures),
+          features: normalizeFeatures(coreFeatures, existingCore),
         },
         {
+          ...existingSmart,
           id: 'smart199',
           name: smartName?.trim() || existingSmart?.name || 'Smart Plan',
+          price: Math.round(pSmart),
           priceINR: Math.round(pSmart),
+          annualPrice: isNaN(pSmartAnnual) || pSmartAnnual < 1 ? Math.round(pSmart * 12) : Math.round(pSmartAnnual),
           annualPriceINR: isNaN(pSmartAnnual) || pSmartAnnual < 1 ? Math.round(pSmart * 12) : Math.round(pSmartAnnual),
           durationDays: existingSmart?.durationDays || 30,
-          features: normalizeFeatures(smartFeatures, existingSmart, defaultSmartFeatures),
-        }
+          features: normalizeFeatures(smartFeatures, existingSmart),
+        },
       ];
 
       try {
@@ -628,7 +711,7 @@ export class AdminController {
         if (isJsonRequest(req)) {
           return res.json({ success: true, message: 'Plans updated successfully' });
         }
-        return res.redirect('/plans?success=Plans+updated+successfully!+New+prices+are+now+live+in+Flutter+and+Razorpay.');
+        return res.redirect('/plans?success=Plans+updated+successfully!');
       } catch (workerErr) {
         console.error('[AdminController] updatePlans error:', workerErr.message);
         if (isJsonRequest(req)) {

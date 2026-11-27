@@ -104,10 +104,31 @@ router.post('/login', loginRateLimiter, async (req, res) => {
 
 router.get('/logout', (req, res) => {
   const cookieName = process.env.NODE_ENV === 'production' ? '__Host-ryu_admin_sid' : 'ryu_admin_sid';
-  req.session.destroy(() => {
+  if (req.session && typeof req.session.destroy === 'function') {
+    req.session.destroy(() => {
+      res.clearCookie(cookieName);
+      res.redirect('/auth/login');
+    });
+  } else {
     res.clearCookie(cookieName);
     res.redirect('/auth/login');
-  });
+  }
+});
+
+router.post('/logout', (req, res) => {
+  const cookieName = process.env.NODE_ENV === 'production' ? '__Host-ryu_admin_sid' : 'ryu_admin_sid';
+  const finish = () => {
+    res.clearCookie(cookieName);
+    if (req.xhr || req.headers.accept?.includes('application/json')) {
+      return res.json({ success: true, message: 'Signed out' });
+    }
+    return res.redirect('/auth/login');
+  };
+  if (req.session && typeof req.session.destroy === 'function') {
+    req.session.destroy(finish);
+  } else {
+    finish();
+  }
 });
 
 export default router;

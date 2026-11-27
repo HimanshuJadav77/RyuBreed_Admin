@@ -17,6 +17,7 @@ export class WorkerApiClient {
     // Generate custom token or use session token
     // For server-to-server calls between Node.js dashboard and Cloudflare Worker:
     try {
+      const auth = getAuth();
       const adminId = adminUid || process.env.ADMIN_ID || process.env.ADMIN_UID || process.env.ADMIN_BOOTSTRAP_UID || 'node-admin';
       const customToken = await auth.createCustomToken(adminId);
       return customToken;
@@ -111,6 +112,27 @@ export class WorkerApiClient {
 
   async getPlans(token) {
     return this.callWorker('/admin/plans', 'GET', null, token);
+  }
+
+  async createPlan(planData, token) {
+    return this.callWorker('/admin/plans', 'POST', planData, token);
+  }
+
+  async updatePlan(planId, planData, token) {
+    return this.callWorker(`/admin/plans/${encodeURIComponent(planId)}`, 'PUT', planData, token);
+  }
+
+  async duplicatePlan(planId, overrides = {}, token) {
+    return this.callWorker(`/admin/plans/${encodeURIComponent(planId)}/duplicate`, 'POST', overrides, token);
+  }
+
+  async setPlanStatus(planId, statusPatch, token) {
+    return this.callWorker(`/admin/plans/${encodeURIComponent(planId)}/status`, 'PATCH', statusPatch, token);
+  }
+
+  async deletePlan(planId, archiveOnly = false, token) {
+    const query = archiveOnly ? '?archive=true' : '';
+    return this.callWorker(`/admin/plans/${encodeURIComponent(planId)}${query}`, 'DELETE', null, token);
   }
 
   async updatePlans(plans, token) {

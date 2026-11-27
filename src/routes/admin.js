@@ -26,12 +26,19 @@ router.get('/subscriptions', serveReactOrApi(AdminController.getSubscriptions));
 router.get('/audit', serveReactOrApi(AdminController.getAuditLogs));
 router.get('/plans', serveReactOrApi(AdminController.getPlans));
 
-// Subscription mutation actions -> Handed off to Worker API / Firebase Admin
+// Subscription mutation actions -> Handed off to Cloudflare Worker API (REG-IMPL-01)
 router.post('/trials/grant', AdminController.grantTrial);
 router.post('/plans/activate', AdminController.activatePlan);
 router.post('/plans/update', AdminController.updatePlans);
+router.post('/plans/create', AdminController.createPlan);
+router.put('/plans/:planId', AdminController.updatePlanById);
+router.post('/plans/:planId/update', AdminController.updatePlanById);
+router.post('/plans/:planId/duplicate', AdminController.duplicatePlan);
+router.patch('/plans/:planId/status', AdminController.setPlanStatus);
+router.post('/plans/:planId/status', AdminController.setPlanStatus);
+router.delete('/plans/:planId', AdminController.deletePlan);
+router.post('/plans/:planId/delete', AdminController.deletePlan);
 router.post('/subscriptions/extend', AdminController.extendSubscription);
 router.post('/subscriptions/revoke', AdminController.revokeSubscription);
 
 export default router;
-

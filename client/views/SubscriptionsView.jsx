@@ -167,10 +167,12 @@ export default function SubscriptionsView({ subscriptions = [], plans = [], onAc
 
                       <td className="py-3 px-4">
                         <span className="font-mono text-xs text-zinc-300">
-                          {matchedPlan?.name || sub.planName || sub.planTier || sub.planId || 'Standard'}
+                          {matchedPlan?.name || sub.planName || sub.planSnapshot?.name || sub.planTier || sub.planId || 'Standard'}
                         </span>
                         {sub.amount != null && (
-                          <div className="text-[10px] font-mono text-zinc-500 mt-0.5">₹{sub.amount} INR</div>
+                          <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                            {sub.currencySymbol || matchedPlan?.currencySymbol || '₹'}{sub.amount} {sub.currency || matchedPlan?.currency || 'INR'}
+                          </div>
                         )}
                       </td>
 
