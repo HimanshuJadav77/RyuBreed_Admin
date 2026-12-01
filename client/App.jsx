@@ -5,15 +5,22 @@ import DashboardView from './views/DashboardView.jsx';
 import InstitutesView from './views/InstitutesView.jsx';
 import SubscriptionsView from './views/SubscriptionsView.jsx';
 import PlansView from './views/PlansView.jsx';
+import FeaturesView from './views/FeaturesView.jsx';
+import AppConfigView from './views/AppConfigView.jsx';
+import AnnouncementsView from './views/AnnouncementsView.jsx';
+import DataTransferView from './views/DataTransferView.jsx';
+import SupportView from './views/SupportView.jsx';
 import AuditView from './views/AuditView.jsx';
+import AdminsView from './views/AdminsView.jsx';
 import LoginView from './views/LoginView.jsx';
+import { PERMISSIONS, hasPermission } from './utils/rbac.js';
 
 export default function App() {
   const [session, setSession] = useState(null); // { authenticated, user, csrfToken, firebaseConfig }
   const [checkingSession, setCheckingSession] = useState(true);
   const getInitialTab = () => {
     const p = window.location.pathname.replace(/^\//, '').toLowerCase();
-    if (['institutes', 'subscriptions', 'plans', 'audit'].includes(p)) {
+    if (['institutes', 'subscriptions', 'plans', 'features', 'app-config', 'announcements', 'data-transfer', 'support', 'audit', 'admins'].includes(p)) {
       return p;
     }
     return 'dashboard';
@@ -32,7 +39,7 @@ export default function App() {
   useEffect(() => {
     const handlePopState = () => {
       const p = window.location.pathname.replace(/^\//, '').toLowerCase();
-      setCurrentTabState(['institutes', 'subscriptions', 'plans', 'audit'].includes(p) ? p : 'dashboard');
+      setCurrentTabState(['institutes', 'subscriptions', 'plans', 'features', 'app-config', 'announcements', 'data-transfer', 'support', 'audit', 'admins'].includes(p) ? p : 'dashboard');
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -46,10 +53,20 @@ export default function App() {
   const [successMsg, setSuccessMsg] = useState(null);
 
   const [dashboardData, setDashboardData] = useState(null);
+  const [monitoringData, setMonitoringData] = useState(null);
+  const [operationalJobs, setOperationalJobs] = useState([]);
   const [institutes, setInstitutes] = useState([]);
   const [subscriptions, setSubscriptions] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [trials, setTrials] = useState([]);
   const [plans, setPlans] = useState([]);
+  const [features, setFeatures] = useState([]);
+  const [appConfig, setAppConfig] = useState({});
+  const [announcements, setAnnouncements] = useState([]);
+  const [dataTransferMeta, setDataTransferMeta] = useState(null);
+  const [alwaysAccessibleRoutes, setAlwaysAccessibleRoutes] = useState(['/profile', '/subscription']);
   const [auditLogs, setAuditLogs] = useState([]);
+  const [admins, setAdmins] = useState([]);
 
   // Clear messages after 5 seconds
   useEffect(() => {
@@ -89,8 +106,11 @@ export default function App() {
     setTabError(null);
     try {
       if (tab === 'dashboard') {
-        const res = await fetch('/api/', { headers: { Accept: 'application/json' } });
-        if (res.status === 401) {
+        const [res, monRes] = await Promise.all([
+          fetch('/api/', { headers: { Accept: 'application/json' } }),
+          fetch('/api/monitoring', { headers: { Accept: 'application/json' } }),
+        ]);
+        if (res.status === 401 || monRes.status === 401) {
           await checkSession();
           return;
         }
@@ -101,12 +121,17 @@ export default function App() {
             setWorkerHealthy(json.data.workerHealthy);
           }
         }
+        if (monRes.ok) {
+          const monJson = await monRes.json();
+          setMonitoringData(monJson.monitoring || null);
+        }
       } else if (tab === 'institutes') {
-        const [instRes, plansRes] = await Promise.all([
+        const [instRes, plansRes, featRes] = await Promise.all([
           fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
           fetch('/api/plans', { headers: { Accept: 'application/json' } }),
+          fetch('/api/features', { headers: { Accept: 'application/json' } }),
         ]);
-        if (instRes.status === 401 || plansRes.status === 401) {
+        if (instRes.status === 401 || plansRes.status === 401 || featRes.status === 401) {
           await checkSession();
           return;
         }
@@ -118,10 +143,20 @@ export default function App() {
           const pJson = await plansRes.json();
           setPlans(pJson.plans || []);
         }
+        if (featRes.ok) {
+          const fJson = await featRes.json();
+          setFeatures(fJson.features || []);
+          if (Array.isArray(fJson.alwaysAccessibleRoutes)) {
+            setAlwaysAccessibleRoutes(fJson.alwaysAccessibleRoutes);
+          }
+        }
       } else if (tab === 'subscriptions') {
-        const [subRes, plansRes] = await Promise.all([
+        const [subRes, plansRes, payRes, trialRes, instRes] = await Promise.all([
           fetch('/api/subscriptions', { headers: { Accept: 'application/json' } }),
           fetch('/api/plans', { headers: { Accept: 'application/json' } }),
+          fetch('/api/payments', { headers: { Accept: 'application/json' } }),
+          fetch('/api/trials', { headers: { Accept: 'application/json' } }),
+          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
         ]);
         if (subRes.status === 401 || plansRes.status === 401) {
           await checkSession();
@@ -135,6 +170,18 @@ export default function App() {
           const pJson = await plansRes.json();
           setPlans(pJson.plans || []);
         }
+        if (payRes.ok) {
+          const payJson = await payRes.json();
+          setPayments(payJson.payments || []);
+        }
+        if (trialRes.ok) {
+          const trJson = await trialRes.json();
+          setTrials(trJson.trials || []);
+        }
+        if (instRes.ok) {
+          const iJson = await instRes.json();
+          setInstitutes(iJson.institutes || []);
+        }
       } else if (tab === 'plans') {
         const res = await fetch('/api/plans', { headers: { Accept: 'application/json' } });
         if (res.status === 401) {
@@ -145,15 +192,119 @@ export default function App() {
           const json = await res.json();
           setPlans(json.plans || []);
         }
-      } else if (tab === 'audit') {
-        const res = await fetch('/api/audit', { headers: { Accept: 'application/json' } });
+      } else if (tab === 'features') {
+        const res = await fetch('/api/features', { headers: { Accept: 'application/json' } });
+        if (res.status === 401) {
+          await checkSession();
+          return;
+        }
+        if (res.status === 403) {
+          const errJson = await res.json().catch(() => ({}));
+          setTabError(errJson.error || 'Access denied.');
+          return;
+        }
+        if (res.ok) {
+          const json = await res.json();
+          setFeatures(json.features || []);
+          if (Array.isArray(json.alwaysAccessibleRoutes)) {
+            setAlwaysAccessibleRoutes(json.alwaysAccessibleRoutes);
+          }
+        }
+      } else if (tab === 'app-config') {
+        const res = await fetch('/api/app-config', { headers: { Accept: 'application/json' } });
         if (res.status === 401) {
           await checkSession();
           return;
         }
         if (res.ok) {
           const json = await res.json();
+          setAppConfig(json.config || {});
+        }
+      } else if (tab === 'announcements') {
+        const [annRes, instRes, planRes] = await Promise.all([
+          fetch('/api/announcements', { headers: { Accept: 'application/json' } }),
+          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
+          fetch('/api/plans', { headers: { Accept: 'application/json' } }),
+        ]);
+        if (annRes.status === 401 || instRes.status === 401 || planRes.status === 401) {
+          await checkSession();
+          return;
+        }
+        if (annRes.ok) {
+          const json = await annRes.json();
+          setAnnouncements(json.announcements || []);
+        }
+        if (instRes.ok) {
+          const iJson = await instRes.json();
+          setInstitutes(iJson.institutes || []);
+        }
+        if (planRes.ok) {
+          const pJson = await planRes.json();
+          setPlans(pJson.plans || []);
+        }
+      } else if (tab === 'data-transfer') {
+        const [metaRes, instRes] = await Promise.all([
+          fetch('/api/data-transfer', { headers: { Accept: 'application/json' } }),
+          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
+        ]);
+        if (metaRes.status === 401 || instRes.status === 401) {
+          await checkSession();
+          return;
+        }
+        if (metaRes.ok) {
+          const metaJson = await metaRes.json();
+          setDataTransferMeta(metaJson);
+        }
+        if (instRes.ok) {
+          const instJson = await instRes.json();
+          setInstitutes(instJson.institutes || []);
+        }
+      } else if (tab === 'support') {
+        const [instRes, jobsRes] = await Promise.all([
+          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
+          fetch('/api/jobs', { headers: { Accept: 'application/json' } }),
+        ]);
+        if (instRes.status === 401 || jobsRes.status === 401) {
+          await checkSession();
+          return;
+        }
+        if (instRes.ok) {
+          const instJson = await instRes.json();
+          setInstitutes(instJson.institutes || []);
+        }
+        if (jobsRes.ok) {
+          const jJson = await jobsRes.json();
+          setOperationalJobs(jJson.jobs || []);
+        }
+      } else if (tab === 'audit') {
+        const res = await fetch('/api/audit', { headers: { Accept: 'application/json' } });
+        if (res.status === 401) {
+          await checkSession();
+          return;
+        }
+        if (res.status === 403) {
+          const errJson = await res.json().catch(() => ({}));
+          setTabError(errJson.error || 'Access denied.');
+          return;
+        }
+        if (res.ok) {
+          const json = await res.json();
           setAuditLogs(json.logs || []);
+        }
+      } else if (tab === 'admins') {
+        const res = await fetch('/api/admins', { headers: { Accept: 'application/json' } });
+        if (res.status === 401) {
+          await checkSession();
+          return;
+        }
+        if (res.status === 403) {
+          const errJson = await res.json().catch(() => ({}));
+          setTabError(errJson.error || 'Super Admin privileges required.');
+          return;
+        }
+        if (res.ok) {
+          const json = await res.json();
+          setAdmins(json.admins || []);
         }
       }
     } catch (e) {
@@ -221,7 +372,16 @@ export default function App() {
   // Handle Logout
   const handleLogout = async () => {
     try {
-      await fetch('/auth/logout');
+      const csrfToken = session?.csrfToken;
+      await fetch('/auth/logout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-csrf-token': csrfToken || '',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ _csrf: csrfToken || '' }),
+      });
     } finally {
       setSession(null);
       await checkSession();
@@ -298,6 +458,7 @@ export default function App() {
       {/* Main Shell (Sidebar + Content) */}
       <div className="flex-1 flex w-full">
         <Sidebar
+          user={session.user}
           currentTab={currentTab}
           onSelectTab={setCurrentTab}
           mobileOpen={mobileMenuOpen}
@@ -308,6 +469,7 @@ export default function App() {
           {currentTab === 'dashboard' && (
             <DashboardView
               data={dashboardData}
+              monitoring={monitoringData}
               onNavigate={setCurrentTab}
               onRefresh={() => loadTabData('dashboard')}
               loading={tabLoading}
@@ -318,6 +480,8 @@ export default function App() {
             <InstitutesView
               institutes={institutes}
               plans={plans}
+              features={features}
+              user={session.user}
               onRefresh={() => loadTabData('institutes')}
               onAction={handleAction}
               loading={tabLoading}
@@ -329,7 +493,11 @@ export default function App() {
           {currentTab === 'subscriptions' && (
             <SubscriptionsView
               subscriptions={subscriptions}
+              payments={payments}
+              trials={trials}
               plans={plans}
+              institutes={institutes}
+              user={session.user}
               onAction={handleAction}
               loading={tabLoading}
               error={tabError}
@@ -340,10 +508,72 @@ export default function App() {
           {currentTab === 'plans' && (
             <PlansView
               plans={plans}
+              user={session.user}
               onAction={handleAction}
               loading={tabLoading}
               error={tabError}
               successMsg={successMsg}
+            />
+          )}
+
+          {currentTab === 'features' && (
+            <FeaturesView
+              features={features}
+              alwaysAccessibleRoutes={alwaysAccessibleRoutes}
+              user={session.user}
+              onRefresh={() => loadTabData('features')}
+              onAction={handleAction}
+              loading={tabLoading}
+              error={tabError}
+              successMsg={successMsg}
+            />
+          )}
+
+          {currentTab === 'app-config' && (
+            <AppConfigView
+              config={appConfig}
+              user={session.user}
+              onRefresh={() => loadTabData('app-config')}
+              onAction={handleAction}
+              loading={tabLoading}
+              error={tabError}
+              successMsg={successMsg}
+            />
+          )}
+
+          {currentTab === 'announcements' && (
+            <AnnouncementsView
+              announcements={announcements}
+              institutes={institutes}
+              plans={plans}
+              csrfToken={session.csrfToken || ''}
+              user={session.user}
+              onAction={handleAction}
+              loading={tabLoading}
+              error={tabError}
+              successMsg={successMsg}
+            />
+          )}
+
+          {currentTab === 'data-transfer' && (
+            <DataTransferView
+              user={session.user}
+              institutes={institutes}
+              csrfToken={session.csrfToken || ''}
+              metadata={dataTransferMeta}
+              onRefresh={() => loadTabData('data-transfer')}
+              error={tabError}
+              successMsg={successMsg}
+            />
+          )}
+
+          {currentTab === 'support' && (
+            <SupportView
+              user={session.user}
+              institutes={institutes}
+              csrfToken={session.csrfToken || ''}
+              jobs={operationalJobs}
+              onRefreshJobs={() => loadTabData('support')}
             />
           )}
 
@@ -354,6 +584,18 @@ export default function App() {
               error={tabError}
             />
           )}
+
+          {currentTab === 'admins' &&
+            hasPermission(session.user, PERMISSIONS.MANAGE_ADMINS) && (
+              <AdminsView
+                admins={admins}
+                currentUser={session.user}
+                onAction={handleAction}
+                loading={tabLoading}
+                error={tabError}
+                successMsg={successMsg}
+              />
+            )}
         </main>
       </div>
     </div>

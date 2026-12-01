@@ -32,19 +32,23 @@ export function loginRateLimiter(req, res, next) {
 
   if (record.count >= maxAttempts) {
     const minutesLeft = Math.ceil((record.resetTime - now) / 60000);
+    const msg = `Too many failed login attempts. Please wait ${minutesLeft} minute(s) before trying again.`;
+    if (req.xhr || req.headers?.accept?.includes('application/json')) {
+      return res.status(429).json({ success: false, error: msg });
+    }
     return res.status(429).render('login', {
-      error: `Too many failed login attempts. Please wait ${minutesLeft} minute(s) before trying again.`,
+      error: msg,
       csrfToken: req.session?.csrfToken,
     });
   }
 
   // Attach record to response for incrementing on failure
   res.on('finish', () => {
-    // If response was not a redirect (meaning login failed or re-rendered with error)
-    if (res.statusCode >= 400 || (res.statusCode === 200 && req.method === 'POST')) {
+    const expectsJson = Boolean(req.xhr || req.headers?.accept?.includes('application/json'));
+    if (res.statusCode >= 400 || (!expectsJson && res.statusCode === 200 && req.method === 'POST')) {
       record.count += 1;
       loginAttempts.set(ip, record);
-    } else if (res.statusCode === 302) {
+    } else if (res.statusCode === 302 || (expectsJson && res.statusCode >= 200 && res.statusCode < 300)) {
       // Login succeeded, clear rate limit record
       loginAttempts.delete(ip);
     }

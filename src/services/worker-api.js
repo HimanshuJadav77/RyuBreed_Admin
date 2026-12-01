@@ -138,5 +138,93 @@ export class WorkerApiClient {
   async updatePlans(plans, token) {
     return this.callWorker('/admin/plans', 'PUT', { plans }, token);
   }
+
+  async getFeatures(token) {
+    return this.callWorker('/admin/features', 'GET', null, token);
+  }
+
+  async updateFeatures(features, token) {
+    return this.callWorker('/admin/features', 'POST', { features }, token);
+  }
+
+  async updateInstituteRestrictions(instituteId, restrictedFeatures, token) {
+    return this.callWorker(
+      '/admin/institutes/restrictions',
+      'POST',
+      { instituteId, restrictedFeatures },
+      token
+    );
+  }
+
+  async createInstitute(payload, token) {
+    return this.callWorker('/admin/institutes', 'POST', payload, token);
+  }
+
+  async updateInstitute(instituteId, payload, token) {
+    return this.callWorker(`/admin/institutes/${encodeURIComponent(instituteId)}`, 'PUT', payload, token);
+  }
+
+  async setInstituteLifecycle(action, instituteId, reason, token) {
+    return this.callWorker(`/admin/institutes/${action}`, 'POST', { instituteId, reason }, token);
+  }
+
+  async deleteInstitute(instituteId, confirmInstituteId, reason, token) {
+    return this.callWorker(
+      `/admin/institutes/${encodeURIComponent(instituteId)}`,
+      'DELETE',
+      { confirmInstituteId, reason },
+      token
+    );
+  }
+
+  async listPayments(instituteId, token) {
+    const q = instituteId ? `?instituteId=${encodeURIComponent(instituteId)}` : '';
+    return this.callWorker(`/admin/payments${q}`, 'GET', null, token);
+  }
+
+  async listTrials(instituteId, token) {
+    const q = instituteId ? `?instituteId=${encodeURIComponent(instituteId)}` : '';
+    return this.callWorker(`/admin/trials${q}`, 'GET', null, token);
+  }
+
+  async cancelSubscription(subscriptionId, reason, token) {
+    return this.callWorker('/admin/subscriptions/cancel', 'POST', { subscriptionId, reason }, token);
+  }
+
+  async restoreSubscription(subscriptionId, reason, token) {
+    return this.callWorker('/admin/subscriptions/restore', 'POST', { subscriptionId, reason }, token);
+  }
+
+  async revalidateLicense(instituteId, reason, token) {
+    return this.callWorker('/admin/licenses/revalidate', 'POST', { instituteId, reason }, token);
+  }
+
+  async reconcilePayment(targetId, note, token) {
+    return this.callWorker('/admin/payments/reconcile', 'POST', { targetId, note }, token);
+  }
+
+  async getAppConfig(token) {
+    return this.callWorker('/admin/app-config', 'GET', null, token);
+  }
+
+  async updateAppConfig(config, token) {
+    return this.callWorker('/admin/app-config', 'POST', { config }, token);
+  }
+
+  async listAnnouncements(token) {
+    return this.callWorker('/admin/announcements', 'GET', null, token);
+  }
+
+  async saveAnnouncement(payload, token) {
+    return this.callWorker('/admin/announcements', 'POST', payload, token);
+  }
+
+  async previewAnnouncement(payload, token) {
+    return this.callWorker('/admin/announcements/preview', 'POST', payload, token);
+  }
+
+  async deleteAnnouncement(id, token) {
+    return this.callWorker(`/admin/announcements/${encodeURIComponent(id)}`, 'DELETE', null, token);
+  }
 }
 

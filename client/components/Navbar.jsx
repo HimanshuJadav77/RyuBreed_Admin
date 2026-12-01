@@ -1,5 +1,6 @@
 import React from 'react';
 import { Shield, LogOut, CheckCircle2, AlertCircle, Menu, X } from 'lucide-react';
+import { formatRoleLabel } from '../utils/rbac.js';
 
 export default function Navbar({ user, onLogout, workerHealthy, mobileMenuOpen, setMobileMenuOpen }) {
   return (
@@ -45,7 +46,7 @@ export default function Navbar({ user, onLogout, workerHealthy, mobileMenuOpen, 
           <div className="flex items-center gap-3 pl-2 border-l border-zinc-800">
             <div className="text-right hidden sm:block">
               <div className="text-xs font-medium text-zinc-200">{user.email || 'Admin'}</div>
-              <div className="text-[10px] text-zinc-500 font-mono capitalize">{user.role || 'Super Admin'}</div>
+              <div className="text-[10px] text-zinc-500 font-mono">{formatRoleLabel(user)}</div>
             </div>
             <button
               onClick={onLogout}

@@ -1,149 +1,281 @@
-import React, { useState } from 'react';
-import { ShieldCheck, Filter, Clock, Search, Terminal } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Download } from 'lucide-react';
+import DataTable from '../components/DataTable.jsx';
+import DetailsDialog from '../components/DetailsDialog.jsx';
 
 export default function AuditView({ logs = [], loading, error }) {
-  const [filterAction, setFilterAction] = useState('ALL');
-  const [searchTerm, setSearchTerm] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [actorFilter, setActorFilter] = useState('');
+  const [instituteFilter, setInstituteFilter] = useState('');
+  const [actionFilter, setActionFilter] = useState('ALL');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [outcomeFilter, setOutcomeFilter] = useState('ALL');
+  const [selectedLog, setSelectedLog] = useState(null);
 
-  const filtered = logs.filter((log) => {
-    const action = log.action || log.event || 'UNKNOWN';
-    if (filterAction !== 'ALL' && !action.toUpperCase().includes(filterAction)) {
-      return false;
-    }
-    if (!searchTerm) return true;
-    const term = searchTerm.toLowerCase();
-    const target = (log.targetInstituteId || log.instituteId || '').toLowerCase();
-    const reason = (log.reason || log.details || '').toLowerCase();
-    const operator = (log.operator || log.adminEmail || '').toLowerCase();
-    return target.includes(term) || reason.includes(term) || operator.includes(term);
-  });
+  const filtered = useMemo(() => {
+    const fromMs = dateFrom ? Date.parse(`${dateFrom}T00:00:00.000Z`) : null;
+    const toMs = dateTo ? Date.parse(`${dateTo}T23:59:59.999Z`) : null;
 
-  const getActionBadge = (actionStr) => {
-    const act = (actionStr || '').toUpperCase();
-    if (act.includes('ACTIVATE') || act.includes('GRANT')) {
-      return (
-        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-950/60 text-emerald-400 border border-emerald-800/40">
-          {act}
-        </span>
-      );
-    }
-    if (act.includes('EXTEND')) {
-      return (
-        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-sky-950/60 text-sky-400 border border-sky-800/40">
-          {act}
-        </span>
-      );
-    }
-    if (act.includes('REVOKE') || act.includes('EXPIRE')) {
-      return (
-        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-red-950/60 text-red-400 border border-red-800/40">
-          {act}
-        </span>
-      );
-    }
-    return (
-      <span className="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-800 text-zinc-400 border border-zinc-700/40">
-        {act}
-      </span>
-    );
+    return logs.filter((log) => {
+      const ts = log.timestamp || log.createdAt || log.date;
+      const ms = ts ? Date.parse(ts) : NaN;
+      if (fromMs && Number.isFinite(fromMs) && Number.isFinite(ms) && ms < fromMs) return false;
+      if (toMs && Number.isFinite(toMs) && Number.isFinite(ms) && ms > toMs) return false;
+
+      if (actorFilter) {
+        const actor = String(log.performedBy || log.operator || log.adminEmail || '').toLowerCase();
+        if (!actor.includes(actorFilter.trim().toLowerCase())) return false;
+      }
+      if (instituteFilter) {
+        const inst = String(log.targetInstituteId || log.instituteId || '').toLowerCase();
+        if (!inst.includes(instituteFilter.trim().toLowerCase())) return false;
+      }
+      if (actionFilter !== 'ALL') {
+        if (!String(log.action || '').toUpperCase().includes(actionFilter)) return false;
+      }
+      if (categoryFilter !== 'ALL' && log.category !== categoryFilter) return false;
+      if (outcomeFilter !== 'ALL' && log.outcome !== outcomeFilter) return false;
+      return true;
+    });
+  }, [logs, dateFrom, dateTo, actorFilter, instituteFilter, actionFilter, categoryFilter, outcomeFilter]);
+
+  const handleExportFiltered = () => {
+    const params = new URLSearchParams();
+    if (dateFrom) params.set('dateFrom', dateFrom);
+    if (dateTo) params.set('dateTo', dateTo);
+    if (actorFilter) params.set('actor', actorFilter);
+    if (instituteFilter) params.set('instituteId', instituteFilter);
+    if (actionFilter !== 'ALL') params.set('action', actionFilter);
+    if (categoryFilter !== 'ALL') params.set('category', categoryFilter);
+    if (outcomeFilter !== 'ALL') params.set('outcome', outcomeFilter);
+    window.location.href = `/api/audit/export?${params.toString()}`;
   };
+
+  const columns = [
+    {
+      key: 'timestamp',
+      label: 'Timestamp',
+      render: (log) => {
+        const ts = log.timestamp || log.createdAt || log.date;
+        return ts ? new Date(ts).toLocaleString('en-IN') : '—';
+      },
+    },
+    {
+      key: 'action',
+      label: 'Action',
+      render: (log) => (
+        <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-800 text-zinc-200 border border-zinc-700">
+          {log.action || 'UNKNOWN'}
+        </span>
+      ),
+    },
+    { key: 'category', label: 'Category', render: (log) => log.category || 'system' },
+    {
+      key: 'outcome',
+      label: 'Outcome',
+      render: (log) => (
+        <span
+          className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+            log.outcome === 'failure'
+              ? 'bg-red-950/60 text-red-300 border border-red-800/50'
+              : 'bg-emerald-950/60 text-emerald-300 border border-emerald-800/50'
+          }`}
+        >
+          {log.outcome || 'success'}
+        </span>
+      ),
+    },
+    {
+      key: 'targetInstituteId',
+      label: 'Institute',
+      render: (log) => log.targetInstituteId || log.instituteId || '—',
+    },
+    {
+      key: 'actor',
+      label: 'Actor',
+      render: (log) => log.performedBy || log.operator || log.adminEmail || '—',
+    },
+    {
+      key: 'details',
+      label: 'Details',
+      render: (log) => (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedLog(log);
+          }}
+          className="text-xs text-indigo-400 hover:text-indigo-300 font-medium"
+        >
+          Inspect
+        </button>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-6 max-w-7xl">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Security & audit trail</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Security & Audit Trail</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Immutable log of all licensing actions, manual overrides, and subscription mutations.
+            Immutable, secret-redacted log of administrative, billing, backup, and data-transfer operations.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={handleExportFiltered}
+          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium border border-zinc-700"
+        >
+          <Download size={14} /> Export Filtered (.xlsx)
+        </button>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-          <input
-            type="text"
-            placeholder="Search audit trail by institute, operator, or reason..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-9 pr-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500 transition-colors"
-          />
+      {error && (
+        <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
+          {error}
         </div>
+      )}
 
-        <div className="flex items-center gap-2">
-          {['ALL', 'ACTIVATE', 'TRIAL', 'EXTEND', 'REVOKE'].map((action) => (
-            <button
-              key={action}
-              onClick={() => setFilterAction(action)}
-              className={`px-2.5 py-1 rounded text-[11px] font-mono font-medium transition-colors ${
-                filterAction === action
-                  ? 'bg-zinc-800 text-zinc-100 border border-zinc-700/80'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              {action}
-            </button>
-          ))}
-        </div>
+      {/* Structured Filters */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 bg-zinc-900/50 border border-zinc-800 rounded-lg p-3">
+        <input
+          type="date"
+          value={dateFrom}
+          onChange={(e) => setDateFrom(e.target.value)}
+          aria-label="Date from"
+          className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+        />
+        <input
+          type="date"
+          value={dateTo}
+          onChange={(e) => setDateTo(e.target.value)}
+          aria-label="Date to"
+          className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+        />
+        <input
+          type="text"
+          value={actorFilter}
+          onChange={(e) => setActorFilter(e.target.value)}
+          placeholder="Actor UID/email..."
+          className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+        />
+        <input
+          type="text"
+          value={instituteFilter}
+          onChange={(e) => setInstituteFilter(e.target.value)}
+          placeholder="Institute ID..."
+          className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+        />
+        <select
+          value={actionFilter}
+          onChange={(e) => setActionFilter(e.target.value)}
+          className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+        >
+          <option value="ALL">All Actions</option>
+          <option value="ACTIVATE">ACTIVATE</option>
+          <option value="TRIAL">TRIAL</option>
+          <option value="EXTEND">EXTEND</option>
+          <option value="REVOKE">REVOKE</option>
+          <option value="EXCEL">EXCEL</option>
+          <option value="BACKUP">BACKUP</option>
+          <option value="RESTORE">RESTORE</option>
+          <option value="SUPPORT">SUPPORT</option>
+        </select>
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+        >
+          <option value="ALL">All Categories</option>
+          <option value="billing">Billing</option>
+          <option value="backup">Backup</option>
+          <option value="data_transfer">Data Transfer</option>
+          <option value="security">Security</option>
+          <option value="support">Support</option>
+          <option value="system">System</option>
+        </select>
+        <select
+          value={outcomeFilter}
+          onChange={(e) => setOutcomeFilter(e.target.value)}
+          className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+        >
+          <option value="ALL">All Outcomes</option>
+          <option value="success">Success</option>
+          <option value="failure">Failure</option>
+        </select>
       </div>
 
-      {/* Audit Log Table */}
-      <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 overflow-hidden font-mono">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-zinc-800 bg-zinc-900/80 text-zinc-400 font-sans font-medium">
-                <th className="py-3 px-4">Timestamp</th>
-                <th className="py-3 px-4">Action</th>
-                <th className="py-3 px-4">Target Institute</th>
-                <th className="py-3 px-4">Details / Reason</th>
-                <th className="py-3 px-4">Operator</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/60 text-[11px]">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-zinc-500 text-xs font-sans">
-                    {loading ? 'Loading audit records...' : 'No security logs found.'}
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((log, idx) => {
-                  const timestamp = log.timestamp || log.createdAt || log.date;
-                  const dateStr = timestamp
-                    ? new Date(timestamp).toLocaleString('en-IN', {
-                        month: 'short',
-                        day: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        second: '2-digit',
-                      })
-                    : '—';
-                  const targetInst = log.targetInstituteId || log.instituteId || 'system';
-                  const op = log.operator || log.adminEmail || log.performedBy || 'admin';
-                  const reason = log.reason || (typeof log.details === 'object' ? JSON.stringify(log.details) : log.details) || '—';
+      <DataTable
+        rows={filtered}
+        columns={columns}
+        rowKey={(r, idx) => r.id || `${r.timestamp}-${idx}`}
+        searchPlaceholder="Search reason, actor, institute, or correlation ID..."
+        searchFields={['action', 'targetInstituteId', 'instituteId', 'performedBy', 'operator', 'reason', 'correlationId', 'requestId']}
+        loading={loading}
+        emptyMessage="No audit records match the selected filters."
+        onRowClick={(log) => setSelectedLog(log)}
+        pageSize={15}
+      />
 
-                  return (
-                    <tr key={log.id || idx} className="hover:bg-zinc-900/50 transition-colors">
-                      <td className="py-3 px-4 text-zinc-400 tabular-nums whitespace-nowrap">{dateStr}</td>
-                      <td className="py-3 px-4">{getActionBadge(log.action || log.event)}</td>
-                      <td className="py-3 px-4 text-zinc-300">{targetInst}</td>
-                      <td className="py-3 px-4 text-zinc-400 max-w-xs truncate" title={reason}>
-                        {reason}
-                      </td>
-                      <td className="py-3 px-4 text-zinc-500">{op}</td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <DetailsDialog
+        isOpen={Boolean(selectedLog)}
+        onClose={() => setSelectedLog(null)}
+        title={selectedLog?.action || 'Audit Event Details'}
+        subtitle={selectedLog?.timestamp ? new Date(selectedLog.timestamp).toLocaleString('en-IN') : ''}
+      >
+        {selectedLog && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-500">Actor</div>
+                <div className="text-zinc-200 font-mono mt-0.5">
+                  {selectedLog.performedBy || selectedLog.operator || selectedLog.adminEmail || '—'}
+                </div>
+              </div>
+              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-500">Target Institute</div>
+                <div className="text-zinc-200 font-mono mt-0.5">
+                  {selectedLog.targetInstituteId || selectedLog.instituteId || '—'}
+                </div>
+              </div>
+              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-500">Category / Outcome</div>
+                <div className="text-zinc-200 mt-0.5">
+                  {selectedLog.category || 'system'} / {selectedLog.outcome || 'success'}
+                </div>
+              </div>
+              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-500">Correlation / Request ID</div>
+                <div className="text-zinc-200 font-mono mt-0.5">
+                  {selectedLog.correlationId || selectedLog.requestId || selectedLog.id || '—'}
+                </div>
+              </div>
+            </div>
+            <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
+              <div className="text-zinc-500 mb-1">Reason / Summary</div>
+              <div className="text-zinc-200">{selectedLog.reason || selectedLog.details || '—'}</div>
+            </div>
+            {selectedLog.oldValue && (
+              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-500 mb-1">Previous Value (Redacted)</div>
+                <pre className="text-[11px] text-zinc-300 overflow-x-auto whitespace-pre-wrap">
+                  {String(selectedLog.oldValue)}
+                </pre>
+              </div>
+            )}
+            {selectedLog.newValue && (
+              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-500 mb-1">New Value (Redacted)</div>
+                <pre className="text-[11px] text-zinc-300 overflow-x-auto whitespace-pre-wrap">
+                  {String(selectedLog.newValue)}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+      </DetailsDialog>
     </div>
   );
 }
-

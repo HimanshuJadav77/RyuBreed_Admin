@@ -2,7 +2,7 @@ import React from 'react';
 import MetricCard from '../components/MetricCard.jsx';
 import { ArrowUpRight, ShieldCheck, Zap, RefreshCw } from 'lucide-react';
 
-export default function DashboardView({ data, onNavigate, onRefresh, loading }) {
+export default function DashboardView({ data, monitoring = null, onNavigate, onRefresh, loading }) {
   const {
     totalInstitutes = 0,
     activeSubscriptions = 0,
@@ -159,6 +159,64 @@ export default function DashboardView({ data, onNavigate, onRefresh, loading }) 
             ) : (
               <span className="text-zinc-500">All current subscriptions in good standing.</span>
             )}
+          </div>
+        </div>
+      </div>
+
+      {/* System Monitoring (Real Measured Telemetry) */}
+      <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h2 className="text-sm font-semibold text-zinc-200">System Health & Operational Monitoring</h2>
+          <span className="text-[11px] font-mono text-zinc-500">
+            {monitoring?.lastUpdated
+              ? `Updated: ${new Date(monitoring.lastUpdated).toLocaleTimeString('en-IN')}`
+              : 'Monitoring telemetry unavailable'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50">
+            <div className="text-zinc-400">Admin Backend</div>
+            <div className="text-sm font-semibold text-emerald-400 mt-0.5">
+              {monitoring?.adminHealth?.status || 'unavailable'}
+            </div>
+            <div className="text-[11px] text-zinc-500 font-mono">
+              {monitoring?.adminHealth?.uptimeSeconds != null ? `Uptime ${monitoring.adminHealth.uptimeSeconds}s` : '—'}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50">
+            <div className="text-zinc-400">Worker API</div>
+            <div className={`text-sm font-semibold mt-0.5 ${monitoring?.workerHealth?.status === 'up' ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {monitoring?.workerHealth?.status || 'unavailable'}
+            </div>
+            <div className="text-[11px] text-zinc-500 font-mono">
+              {monitoring?.workerHealth?.latencyMs != null ? `${monitoring.workerHealth.latencyMs} ms` : 'Unavailable'}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50">
+            <div className="text-zinc-400">Firebase Connectivity</div>
+            <div className={`text-sm font-semibold mt-0.5 ${monitoring?.firebaseStatus === 'up' ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {monitoring?.firebaseStatus || 'unavailable'}
+            </div>
+            <div className="text-[11px] text-zinc-500 font-mono">
+              {monitoring?.instituteCounts
+                ? `${monitoring.instituteCounts.active} active / ${monitoring.instituteCounts.suspended} susp / ${monitoring.instituteCounts.archived} arch`
+                : '—'}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50">
+            <div className="text-zinc-400">Failures & Jobs</div>
+            <div className="text-sm font-semibold text-zinc-200 mt-0.5">
+              {monitoring ? `${monitoring.recentPaymentFailures} pay / ${monitoring.recentBackupFailures} bkp` : 'unavailable'}
+            </div>
+            <div className="text-[11px] text-zinc-500 font-mono">
+              {monitoring?.jobCounts
+                ? `Jobs: ${monitoring.jobCounts.running} run / ${monitoring.jobCounts.failed} fail`
+                : '—'}
+            </div>
           </div>
         </div>
       </div>

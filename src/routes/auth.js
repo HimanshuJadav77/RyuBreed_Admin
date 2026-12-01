@@ -62,7 +62,9 @@ router.post('/login', loginRateLimiter, async (req, res) => {
         uid: decoded.uid,
         email: decoded.email,
         name: decoded.name || decoded.email,
-        role: 'admin',
+        role: authResult.role || 'admin',
+        isSuperAdmin: authResult.isSuperAdmin === true,
+        permissions: authResult.permissions || [],
         authTime: decoded.auth_time,
       };
 

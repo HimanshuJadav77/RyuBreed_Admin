@@ -1,4 +1,5 @@
 import { getFirestore } from '../config/firebase.js';
+import { normalizeAdminRole, resolvePermissionsForRole } from './rbac.js';
 
 /**
  * Validates whether a given Firebase UID is authorized as an active administrator.
@@ -23,7 +24,13 @@ export async function verifyAdminAuthorization(uid, db = null, email = null) {
   ].filter(Boolean).map((id) => id.trim());
 
   if (configuredAdminIds.includes(uid.trim())) {
-    return { authorized: true, role: 'admin', method: 'admin_id' };
+    return {
+      authorized: true,
+      role: 'admin',
+      isSuperAdmin: true,
+      permissions: resolvePermissionsForRole('super_admin', null, { isSuperAdmin: true }),
+      method: 'admin_id',
+    };
   }
 
   // 2. Designated Admin Emails from environment (comma-separated list)
@@ -33,16 +40,33 @@ export async function verifyAdminAuthorization(uid, db = null, email = null) {
     .filter(Boolean);
 
   if (email && typeof email === 'string' && configuredAdminEmails.includes(email.trim().toLowerCase())) {
-    return { authorized: true, role: 'admin', method: 'admin_email' };
+    return {
+      authorized: true,
+      role: 'admin',
+      isSuperAdmin: true,
+      permissions: resolvePermissionsForRole('super_admin', null, { isSuperAdmin: true }),
+      method: 'admin_email',
+    };
   }
 
   // 3. Active administrator record in Cloud Firestore: admin_users/{uid}
   try {
     const firestore = db || getFirestore();
     const adminDoc = await firestore.collection('admin_users').doc(uid.trim()).get();
+    const data = adminDoc.exists ? adminDoc.data() : null;
+    const normalizedRole = data ? normalizeAdminRole(data.role) : null;
 
-    if (adminDoc.exists && adminDoc.data()?.active === true && adminDoc.data()?.role === 'admin') {
-      return { authorized: true, role: 'admin', method: 'firestore' };
+    if (adminDoc.exists && data?.active === true && normalizedRole) {
+      const isSuper = normalizedRole === 'super_admin';
+      return {
+        authorized: true,
+        role: normalizedRole,
+        isSuperAdmin: isSuper,
+        permissions: resolvePermissionsForRole(normalizedRole, data.permissions, {
+          isSuperAdmin: isSuper,
+        }),
+        method: 'firestore',
+      };
     }
   } catch (e) {
     console.error('Admin authorization lookup error:', e);
@@ -63,6 +87,12 @@ export async function requireAdminSession(req, res, next) {
   const authResult = await verifyAdminAuthorization(uid, req.db, email);
 
   if (authResult.authorized) {
+    req.session.adminUser = {
+      ...req.session.adminUser,
+      role: authResult.role,
+      isSuperAdmin: authResult.isSuperAdmin === true,
+      permissions: authResult.permissions || [],
+    };
     return next();
   }
 

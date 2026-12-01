@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import Modal from '../components/Modal.jsx';
-import { Check, AlertTriangle, Plus, Copy, Edit3, Eye, Archive, Trash2, Power } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import DataTable from '../components/DataTable.jsx';
+import DetailsDialog from '../components/DetailsDialog.jsx';
+import { isSuperAdmin } from '../utils/rbac.js';
+import { Check, AlertTriangle, Plus, Copy, Edit3, Eye, Archive, Power, Lock } from 'lucide-react';
 
 const SCREEN_KEYS = [
   { key: 'dashboard', label: 'Dashboard' },
@@ -16,20 +18,42 @@ const SCREEN_KEYS = [
   { key: 'settings', label: 'Settings' },
 ];
 
-const FEATURE_KEYS = [
-  { key: 'cloudSync', label: 'Cloud Sync' },
-  { key: 'multiDevice', label: 'Multi-Device Access' },
-  { key: 'feeStructures', label: 'Fee Structures' },
-  { key: 'pdfReceipts', label: 'PDF Receipts' },
-  { key: 'homework', label: 'Homework' },
-  { key: 'tests', label: 'Tests & Exams' },
-  { key: 'studyMaterials', label: 'Study Materials' },
-  { key: 'lessonPlans', label: 'Lesson Plans' },
-  { key: 'whatsappReports', label: 'WhatsApp Reports' },
-  { key: 'advancedPdfReports', label: 'Performance PDF Reports' },
-  { key: 'studentIdCards', label: 'Student ID Cards' },
-  { key: 'meritCertificates', label: 'Merit Certificates' },
+const FEATURE_GROUPS = [
+  {
+    category: 'Sync & Access',
+    items: [
+      { key: 'cloudSync', label: 'Cloud Sync' },
+      { key: 'multiDevice', label: 'Multi-Device Access' },
+    ],
+  },
+  {
+    category: 'Operations & Billing',
+    items: [
+      { key: 'feeStructures', label: 'Fee Structures' },
+      { key: 'pdfReceipts', label: 'PDF Receipts' },
+      { key: 'studentIdCards', label: 'Student ID Cards' },
+    ],
+  },
+  {
+    category: 'Academics',
+    items: [
+      { key: 'homework', label: 'Homework' },
+      { key: 'tests', label: 'Tests & Exams' },
+      { key: 'studyMaterials', label: 'Study Materials' },
+      { key: 'lessonPlans', label: 'Lesson Plans' },
+    ],
+  },
+  {
+    category: 'Communication & Reports',
+    items: [
+      { key: 'whatsappReports', label: 'WhatsApp Reports' },
+      { key: 'advancedPdfReports', label: 'Performance PDF Reports' },
+      { key: 'meritCertificates', label: 'Merit Certificates' },
+    ],
+  },
 ];
+
+const FEATURE_KEYS = FEATURE_GROUPS.flatMap((g) => g.items);
 
 const CURRENCIES = [
   { code: 'INR', symbol: '₹' },
@@ -106,26 +130,45 @@ function planToForm(plan) {
     unlimitedStaff: maxSf < 0 || maxSf >= 999999,
     dailyBackupRestoreLimit: q.dailyBackupRestoreLimit ?? 3,
     featuresText: (plan.features || []).join('\n'),
-    screenPermissions: { ...(buildEmptyForm().screenPermissions), ...(plan.screenPermissions || {}) },
-    featurePermissions: { ...(buildEmptyForm().featurePermissions), ...(plan.featurePermissions || {}) },
+    screenPermissions: { ...buildEmptyForm().screenPermissions, ...(plan.screenPermissions || {}) },
+    featurePermissions: { ...buildEmptyForm().featurePermissions, ...(plan.featurePermissions || {}) },
   };
 }
 
-export default function PlansView({ plans = [], onAction, loading, error, successMsg }) {
-  const [showArchived, setShowArchived] = useState(false);
-  const [modalMode, setModalMode] = useState(null); // 'create' | 'edit' | 'view'
+export default function PlansView({
+  plans = [],
+  user = null,
+  onAction,
+  loading,
+  error,
+  successMsg,
+}) {
+  const canManagePlans = isSuperAdmin(user);
+  const [statusFilter, setStatusFilter] = useState('active_or_inactive'); // 'active_or_inactive' | 'all' | 'active' | 'inactive' | 'archived'
+  const [modalMode, setModalMode] = useState(null); // 'create' | 'edit' | 'view' | 'confirm_status'
   const [selectedPlan, setSelectedPlan] = useState(null);
+  const [pendingStatusAction, setPendingStatusAction] = useState(null); // { plan, type: 'toggle' | 'archive' }
   const [form, setForm] = useState(() => buildEmptyForm(1));
+  const [confirmSaveImpact, setConfirmSaveImpact] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState(null);
 
-  const visiblePlans = plans
-    .filter((p) => (showArchived ? true : !p.archived))
-    .sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
+  const visiblePlans = useMemo(() => {
+    return plans
+      .filter((p) => {
+        if (statusFilter === 'active_or_inactive') return !p.archived;
+        if (statusFilter === 'active') return !p.archived && p.isActive !== false;
+        if (statusFilter === 'inactive') return !p.archived && p.isActive === false;
+        if (statusFilter === 'archived') return Boolean(p.archived);
+        return true;
+      })
+      .sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
+  }, [plans, statusFilter]);
 
   const openCreate = () => {
     setLocalError(null);
     setSelectedPlan(null);
+    setConfirmSaveImpact(false);
     setForm(buildEmptyForm(plans.length + 1));
     setModalMode('create');
   };
@@ -133,6 +176,7 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
   const openEdit = (plan) => {
     setLocalError(null);
     setSelectedPlan(plan);
+    setConfirmSaveImpact(false);
     setForm(planToForm(plan));
     setModalMode('edit');
   };
@@ -146,26 +190,47 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
   const closeModal = () => {
     setModalMode(null);
     setSelectedPlan(null);
+    setPendingStatusAction(null);
+    setConfirmSaveImpact(false);
     setLocalError(null);
     setSubmitting(false);
   };
 
   const handleSavePlan = async (e) => {
     e.preventDefault();
+    if (!canManagePlans) return;
     setLocalError(null);
+
+    if (!form.id.trim() || !/^[a-zA-Z0-9_-]{2,64}$/.test(form.id.trim())) {
+      setLocalError('Plan ID must be 2–64 characters (letters, numbers, underscores, or hyphens).');
+      return;
+    }
+    if (!form.name.trim()) {
+      setLocalError('Plan display name is required.');
+      return;
+    }
+    if (Number(form.price) < 1 || Number(form.annualPrice) < 1) {
+      setLocalError('Base price and annual price must be at least 1.');
+      return;
+    }
+    if (modalMode === 'edit' && !confirmSaveImpact) {
+      setLocalError('Confirm the plan update impact summary before saving.');
+      return;
+    }
+
     const payload = {
       id: form.id.trim(),
       name: form.name.trim(),
       description: form.description.trim(),
       price: Number(form.price),
       annualPrice: Number(form.annualPrice),
-      currency: form.currency.trim().toUpperCase(),
-      currencySymbol: form.currencySymbol.trim() || '₹',
+      currency: form.currency,
+      currencySymbol: form.currencySymbol,
       durationDays: Number(form.durationDays),
-      displayOrder: Number(form.displayOrder),
+      displayOrder: Number(form.displayOrder) || 1,
       badgeText: form.badgeText.trim(),
-      isActive: Boolean(form.isActive),
-      isTrialDefault: Boolean(form.isTrialDefault),
+      isActive: form.isActive,
+      isTrialDefault: form.isTrialDefault,
       quotas: {
         maxStudents: form.unlimitedStudents ? -1 : Number(form.maxStudents),
         maxBatches: form.unlimitedBatches ? -1 : Number(form.maxBatches),
@@ -174,106 +239,235 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
       },
       features: form.featuresText
         .split('\n')
-        .map((s) => s.trim())
+        .map((line) => line.trim())
         .filter(Boolean),
       screenPermissions: form.screenPermissions,
       featurePermissions: form.featurePermissions,
     };
 
-    if (!payload.id || !payload.name) {
-      setLocalError('Plan ID and Name are required.');
-      return;
-    }
-    if (isNaN(payload.price) || payload.price < 1) {
-      setLocalError('Price must be at least 1.');
-      return;
-    }
-
     setSubmitting(true);
     try {
       if (modalMode === 'create') {
-        await onAction('/api/plans/create', payload, 'POST');
+        await onAction('/api/plans/create', payload);
       } else if (modalMode === 'edit' && selectedPlan) {
-        await onAction(`/api/plans/${encodeURIComponent(selectedPlan.id)}`, payload, 'PUT');
+        await onAction(`/api/plans/${encodeURIComponent(selectedPlan.id)}/update`, payload);
       }
       closeModal();
     } catch (err) {
-      setLocalError(err.message);
+      setLocalError(err.message || 'Failed to save plan.');
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmStatusAction = async () => {
+    if (!pendingStatusAction || !canManagePlans) return;
+    const { plan, type } = pendingStatusAction;
+    setSubmitting(true);
+    setLocalError(null);
+    try {
+      if (type === 'toggle') {
+        await onAction(`/api/plans/${encodeURIComponent(plan.id)}/status`, {
+          isActive: !plan.isActive,
+        });
+      } else if (type === 'archive') {
+        await onAction(`/api/plans/${encodeURIComponent(plan.id)}/delete?archive=true`, {
+          archiveOnly: true,
+        });
+      }
+      closeModal();
+    } catch (err) {
+      setLocalError(err.message || 'Status update failed.');
       setSubmitting(false);
     }
   };
 
   const handleDuplicate = async (plan) => {
-    try {
-      await onAction(`/api/plans/${encodeURIComponent(plan.id)}/duplicate`, {}, 'POST');
-    } catch {
-      // handled by App error alert
-    }
+    if (!canManagePlans) return;
+    await onAction(`/api/plans/${encodeURIComponent(plan.id)}/duplicate`, {});
   };
 
-  const handleToggleActive = async (plan) => {
-    try {
-      await onAction(
-        `/api/plans/${encodeURIComponent(plan.id)}/status`,
-        { isActive: !plan.isActive, archived: false },
-        'PATCH'
-      );
-    } catch {
-      // handled by App
-    }
-  };
+  const enabledScreenCount = SCREEN_KEYS.filter(
+    (s) => form.screenPermissions[s.key] !== 'locked'
+  ).length;
+  const enabledFeatureCount = FEATURE_KEYS.filter(
+    (f) => form.featurePermissions[f.key] !== 'locked'
+  ).length;
 
-  const handleDeleteOrArchive = async (plan, archiveOnly = false) => {
-    const verb = archiveOnly ? 'archive' : 'delete or archive';
-    if (!window.confirm(`Confirm ${verb} plan "${plan.name}"? Historical subscriptions will be preserved.`)) {
-      return;
-    }
-    try {
-      await onAction(
-        `/api/plans/${encodeURIComponent(plan.id)}${archiveOnly ? '?archive=true' : ''}`,
-        { archiveOnly },
-        'DELETE'
-      );
-    } catch {
-      // handled by App
-    }
-  };
-
-  return (
-    <div className="space-y-6 max-w-7xl">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-800/80">
+  const columns = [
+    {
+      key: 'name',
+      label: 'Plan',
+      sortable: true,
+      render: (plan) => (
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Dynamic subscription plans</h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Database-driven plan pricing, quotas, screen modes, and feature permissions — live in Worker & Flutter without code rebuilds.
-          </p>
+          <div className="flex items-center gap-1.5">
+            <span className="font-medium text-zinc-200">{plan.name}</span>
+            {plan.isTrialDefault && (
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-950/60 text-sky-400 border border-sky-800/40">
+                Trial Default
+              </span>
+            )}
+          </div>
+          <div className="font-mono text-[11px] text-zinc-500">
+            {plan.id} • v{plan.version || 1} • order #{plan.displayOrder ?? 1}
+          </div>
         </div>
-
-        <div className="flex items-center gap-2">
+      ),
+    },
+    {
+      key: 'price',
+      label: 'Pricing',
+      sortable: true,
+      render: (plan) => {
+        const sym = plan.currencySymbol || '₹';
+        return (
+          <div className="font-mono text-[11px]">
+            <span className="text-zinc-200 font-semibold">
+              {sym}{plan.price ?? plan.priceINR ?? 0}
+            </span>
+            <span className="text-zinc-500">/{plan.durationDays || 30}d</span>
+            <div className="text-zinc-500 text-[10px]">
+              {sym}{plan.annualPrice ?? plan.annualPriceINR ?? 0}/yr ({plan.currency || 'INR'})
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'quotas',
+      label: 'Quotas',
+      render: (plan) => {
+        const q = plan.quotas || {};
+        return (
+          <span className="font-mono text-[11px] text-zinc-300">
+            {formatQuotaVal(q.maxStudents)} st • {formatQuotaVal(q.maxBatches)} ba • {formatQuotaVal(q.maxStaff)} sf
+          </span>
+        );
+      },
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      sortValue: (p) => (p.archived ? 'archived' : p.isActive !== false ? 'active' : 'inactive'),
+      render: (plan) => (
+        <span
+          className={`inline-flex px-2 py-0.5 rounded text-[11px] font-medium border ${
+            plan.archived
+              ? 'bg-zinc-800 text-zinc-400 border-zinc-700'
+              : plan.isActive !== false
+                ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40'
+                : 'bg-amber-950/60 text-amber-400 border-amber-800/40'
+          }`}
+        >
+          {plan.archived ? 'Archived' : plan.isActive !== false ? 'Active' : 'Inactive'}
+        </span>
+      ),
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (plan) => (
+        <div className="flex items-center justify-end gap-1">
           <button
             type="button"
-            onClick={() => setShowArchived((v) => !v)}
-            className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
-              showArchived
-                ? 'border-indigo-700/60 bg-indigo-950/40 text-indigo-300'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-            }`}
+            onClick={(e) => {
+              e.stopPropagation();
+              openView(plan);
+            }}
+            title="View details"
+            className="p-1.5 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300"
           >
-            {showArchived ? 'Showing Archived' : 'Hide Archived'}
+            <Eye size={13} />
           </button>
+          {canManagePlans && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openEdit(plan);
+                }}
+                title="Edit plan"
+                className="p-1.5 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-indigo-300"
+              >
+                <Edit3 size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleDuplicate(plan);
+                }}
+                title="Duplicate plan"
+                className="p-1.5 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300"
+              >
+                <Copy size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPendingStatusAction({ plan, type: 'toggle' });
+                  setLocalError(null);
+                  setModalMode('confirm_status');
+                }}
+                title={plan.isActive !== false ? 'Deactivate' : 'Activate'}
+                className="p-1.5 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-amber-300"
+              >
+                <Power size={13} />
+              </button>
+              {!plan.archived && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPendingStatusAction({ plan, type: 'archive' });
+                    setLocalError(null);
+                    setModalMode('confirm_status');
+                  }}
+                  title="Archive plan"
+                  className="p-1.5 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-amber-300"
+                >
+                  <Archive size={13} />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-5 max-w-7xl">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
+        <div>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Pricing & plans</h1>
+          <p className="text-xs text-zinc-400 mt-1">
+            Dynamic subscription catalog, quotas, and screen/feature access matrices. One-time 7-day trial only; no free plan.
+          </p>
+        </div>
+        {canManagePlans && (
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white"
           >
             <Plus size={14} />
             <span>Create Plan</span>
           </button>
-        </div>
+        )}
       </div>
 
-      {/* Notifications */}
+      {!canManagePlans && (
+        <div className="flex items-center gap-2 p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-xs text-zinc-400">
+          <Lock size={14} className="text-zinc-500 shrink-0" />
+          <span>Read-only catalog view. Only Super Admin can create, modify, activate, or archive plans.</span>
+        </div>
+      )}
+
       {successMsg && (
         <div className="p-3 rounded-lg border border-emerald-800/50 bg-emerald-950/30 text-emerald-300 text-xs flex items-center gap-2">
           <Check size={14} />
@@ -287,192 +481,60 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
         </div>
       )}
 
-      {/* Dynamic Plan Grid */}
-      {visiblePlans.length === 0 ? (
-        <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-8 text-center text-xs text-zinc-500">
-          {loading ? 'Loading subscription plans from backend...' : 'No subscription plans found.'}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {visiblePlans.map((plan) => {
-            const symbol = plan.currencySymbol || '₹';
-            const price = plan.price ?? plan.priceINR ?? 0;
-            const annualPrice = plan.annualPrice ?? plan.annualPriceINR ?? price * 12;
-            const q = plan.quotas || {};
-            return (
-              <div
-                key={plan.id}
-                className={`rounded-xl border p-5 flex flex-col justify-between space-y-4 ${
-                  plan.archived
-                    ? 'border-zinc-800/40 bg-zinc-950/50 opacity-70'
-                    : plan.isActive
-                      ? 'border-zinc-800/80 bg-zinc-900/40'
-                      : 'border-amber-900/40 bg-zinc-900/30'
-                }`}
-              >
-                <div className="space-y-3">
-                  {/* Card Header */}
-                  <div className="flex items-start justify-between gap-2 pb-3 border-b border-zinc-800/60">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                        {plan.badgeText && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase bg-indigo-950/60 text-indigo-300 border border-indigo-800/40">
-                            {plan.badgeText}
-                          </span>
-                        )}
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                            plan.archived
-                              ? 'bg-zinc-800 text-zinc-400'
-                              : plan.isActive
-                                ? 'bg-emerald-950/60 text-emerald-400 border border-emerald-800/40'
-                                : 'bg-amber-950/60 text-amber-400 border border-amber-800/40'
-                          }`}
-                        >
-                          {plan.archived ? 'Archived' : plan.isActive ? 'Active' : 'Inactive'}
-                        </span>
-                        {plan.isTrialDefault && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-950/60 text-sky-400 border border-sky-800/40">
-                            Trial Tier
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="text-base font-semibold text-zinc-100">{plan.name}</h2>
-                      <div className="text-[11px] font-mono text-zinc-500">
-                        id: {plan.id} • v{plan.version || 1} • order #{plan.displayOrder ?? 1}
-                      </div>
-                    </div>
+      <DataTable
+        rows={visiblePlans}
+        columns={columns}
+        rowKey={(p) => p.id}
+        searchPlaceholder="Search plans by ID, name, or description..."
+        searchFields={['id', 'name', 'description']}
+        filters={[
+          {
+            id: 'planStatus',
+            label: 'Plan status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'active_or_inactive', label: 'Active & Inactive' },
+              { value: 'active', label: 'Active only' },
+              { value: 'inactive', label: 'Inactive only' },
+              { value: 'archived', label: 'Archived' },
+              { value: 'all', label: 'All plans' },
+            ],
+          },
+        ]}
+        loading={loading}
+        emptyMessage="No subscription plans match the selected filter."
+        pageSize={15}
+        onRowClick={openView}
+      />
 
-                    <div className="text-right shrink-0">
-                      <div className="text-xl font-bold font-mono text-zinc-100 tabular-nums">
-                        {symbol}{price}
-                        <span className="text-[11px] text-zinc-500 font-normal">
-                          /{plan.durationDays || 30}d
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-zinc-400 font-mono">
-                        {symbol}{annualPrice}/yr ({plan.currency || 'INR'})
-                      </div>
-                    </div>
-                  </div>
-
-                  {plan.description && (
-                    <p className="text-xs text-zinc-400 leading-relaxed">{plan.description}</p>
-                  )}
-
-                  {/* Quotas */}
-                  <div className="grid grid-cols-2 gap-2 text-[11px] font-mono bg-zinc-950/60 p-2.5 rounded-lg border border-zinc-800/60">
-                    <div>
-                      <span className="text-zinc-500">Students: </span>
-                      <span className="text-zinc-200">{formatQuotaVal(q.maxStudents)}</span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500">Batches: </span>
-                      <span className="text-zinc-200">{formatQuotaVal(q.maxBatches)}</span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500">Staff: </span>
-                      <span className="text-zinc-200">{formatQuotaVal(q.maxStaff)}</span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500">Sync/day: </span>
-                      <span className="text-zinc-200">{q.dailyBackupRestoreLimit ?? 3}</span>
-                    </div>
-                  </div>
-
-                  {/* Feature Bullets */}
-                  <div className="space-y-1.5">
-                    {(plan.features || []).slice(0, 5).map((feat, idx) => (
-                      <div key={idx} className="flex items-start gap-1.5 text-xs text-zinc-300">
-                        <Check size={13} className="text-indigo-400 mt-0.5 shrink-0" />
-                        <span>{feat}</span>
-                      </div>
-                    ))}
-                    {(plan.features || []).length > 5 && (
-                      <div className="text-[11px] text-zinc-500 font-mono">
-                        +{plan.features.length - 5} more features
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Actions Toolbar */}
-                <div className="pt-3 border-t border-zinc-800/60 flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openView(plan)}
-                      title="View Details"
-                      className="p-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-[11px]"
-                    >
-                      <Eye size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(plan)}
-                      title="Edit Plan"
-                      className="p-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-indigo-300 text-[11px]"
-                    >
-                      <Edit3 size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDuplicate(plan)}
-                      title="Duplicate Plan"
-                      className="p-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-[11px]"
-                    >
-                      <Copy size={13} />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleActive(plan)}
-                      title={plan.isActive ? 'Deactivate' : 'Activate'}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
-                        plan.isActive
-                          ? 'border-amber-800/50 bg-amber-950/30 text-amber-300 hover:bg-amber-950/50'
-                          : 'border-emerald-800/50 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/50'
-                      }`}
-                    >
-                      <Power size={11} />
-                      <span>{plan.isActive ? 'Deactivate' : 'Activate'}</span>
-                    </button>
-                    {!plan.archived && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteOrArchive(plan, true)}
-                        title="Archive Plan"
-                        className="p-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-amber-300"
-                      >
-                        <Archive size={13} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteOrArchive(plan, false)}
-                      title="Delete Plan (auto-archives if referenced)"
-                      className="p-1.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-red-950/30 text-zinc-400 hover:text-red-400"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Modal: Create / Edit Plan */}
-      <Modal
+      {/* DetailsDialog: Create / Edit Plan */}
+      <DetailsDialog
         isOpen={modalMode === 'create' || modalMode === 'edit'}
         onClose={closeModal}
         title={modalMode === 'create' ? 'Create Dynamic Plan' : `Edit Plan — ${selectedPlan?.name || ''}`}
-        description="Configure pricing, currency, duration, quotas, and per-screen/feature access modes."
+        subtitle="Configure pricing, billing interval, capacity quotas, and screen/feature permissions."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={closeModal}
+              className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="plan-editor-form"
+              disabled={submitting}
+              className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
+            >
+              {submitting ? 'Saving...' : modalMode === 'create' ? 'Create Plan' : 'Save Plan Version'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSavePlan} className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+        <form id="plan-editor-form" onSubmit={handleSavePlan} className="space-y-4">
           {localError && (
             <div className="p-2.5 rounded-lg border border-red-800/50 bg-red-950/40 text-red-300 text-xs">
               {localError}
@@ -481,7 +543,7 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Plan ID</label>
+              <label className="block font-medium text-zinc-300 mb-1">Plan ID *</label>
               <input
                 type="text"
                 required
@@ -489,58 +551,58 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
                 placeholder="e.g. growth_monthly"
                 value={form.id}
                 onChange={(e) => setForm({ ...form, id: e.target.value })}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200 disabled:opacity-60"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-200 disabled:opacity-60"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Display Name</label>
+              <label className="block font-medium text-zinc-300 mb-1">Display Name *</label>
               <input
                 type="text"
                 required
                 placeholder="e.g. Growth Plan"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">Description</label>
+            <label className="block font-medium text-zinc-300 mb-1">Description</label>
             <input
               type="text"
               placeholder="Concise summary shown in pricing cards"
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200"
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
             />
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Base Price</label>
+              <label className="block font-medium text-zinc-300 mb-1">Base Price *</label>
               <input
                 type="number"
                 min="1"
                 required
                 value={form.price}
                 onChange={(e) => setForm({ ...form, price: e.target.value })}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-200"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Annual Price</label>
+              <label className="block font-medium text-zinc-300 mb-1">Annual Price *</label>
               <input
                 type="number"
                 min="1"
                 required
                 value={form.annualPrice}
                 onChange={(e) => setForm({ ...form, annualPrice: e.target.value })}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-200"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Currency</label>
+              <label className="block font-medium text-zinc-300 mb-1">Currency</label>
               <select
                 value={form.currency}
                 onChange={(e) => {
@@ -551,7 +613,7 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
                     currencySymbol: found ? found.symbol : form.currencySymbol,
                   });
                 }}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-200"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-zinc-200"
               >
                 {CURRENCIES.map((c) => (
                   <option key={c.code} value={c.code}>
@@ -561,7 +623,7 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Duration (Days)</label>
+              <label className="block font-medium text-zinc-300 mb-1">Interval (Days) *</label>
               <input
                 type="number"
                 min="1"
@@ -569,47 +631,46 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
                 required
                 value={form.durationDays}
                 onChange={(e) => setForm({ ...form, durationDays: e.target.value })}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-200"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Badge Text</label>
+              <label className="block font-medium text-zinc-300 mb-1">Badge Text</label>
               <input
                 type="text"
                 placeholder="e.g. POPULAR"
                 value={form.badgeText}
                 onChange={(e) => setForm({ ...form, badgeText: e.target.value })}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Display Order</label>
+              <label className="block font-medium text-zinc-300 mb-1">Display Order</label>
               <input
                 type="number"
                 min="1"
                 value={form.displayOrder}
                 onChange={(e) => setForm({ ...form, displayOrder: e.target.value })}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-200"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Daily Backup Limit</label>
+              <label className="block font-medium text-zinc-300 mb-1">Daily Backup Limit</label>
               <input
                 type="number"
                 min="0"
-                max="10"
+                max="100"
                 value={form.dailyBackupRestoreLimit}
                 onChange={(e) => setForm({ ...form, dailyBackupRestoreLimit: e.target.value })}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-200"
               />
             </div>
           </div>
 
-          {/* Toggles */}
-          <div className="flex flex-wrap gap-4 text-xs text-zinc-300">
+          <div className="flex flex-wrap gap-4 text-zinc-300">
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -628,9 +689,9 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
             </label>
           </div>
 
-          {/* Quotas */}
+          {/* Capacity Quotas */}
           <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2.5">
-            <div className="text-xs font-semibold text-zinc-200">Capacity Quotas</div>
+            <div className="font-semibold text-zinc-200">Capacity Quotas</div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
                 { key: 'maxStudents', unlimKey: 'unlimitedStudents', label: 'Max Students' },
@@ -656,106 +717,164 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
                     value={form[item.unlimKey] ? '' : form[item.key]}
                     placeholder={form[item.unlimKey] ? 'Unlimited' : '0'}
                     onChange={(e) => setForm({ ...form, [item.key]: e.target.value })}
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1 text-xs font-mono text-zinc-200 disabled:opacity-50"
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1 font-mono text-zinc-200 disabled:opacity-50"
                   />
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Screen Permissions Matrix */}
+          {/* Screen Permissions (Separated from Feature Categories) */}
           <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2">
-            <div className="text-xs font-semibold text-zinc-200">Screen Access Modes</div>
+            <div className="font-semibold text-zinc-200">Screen Permissions (11 Screens)</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {SCREEN_KEYS.map((s) => (
-                <div key={s.key} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-zinc-300">{s.label}</span>
-                  <select
-                    value={form.screenPermissions[s.key] || 'full'}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        screenPermissions: { ...form.screenPermissions, [s.key]: e.target.value },
-                      })
-                    }
-                    className="bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-[11px] text-zinc-200"
-                  >
-                    <option value="full">Full Access</option>
-                    <option value="read_only">Read Only</option>
-                    <option value="locked">Locked</option>
-                  </select>
-                </div>
-              ))}
+              {SCREEN_KEYS.map((s) => {
+                const mode = form.screenPermissions[s.key] || 'full';
+                const checked = mode !== 'locked';
+                return (
+                  <div key={s.key} className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-zinc-900/60 border border-zinc-800/60">
+                    <label className="flex items-center gap-2 text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            screenPermissions: {
+                              ...form.screenPermissions,
+                              [s.key]: e.target.checked ? 'full' : 'locked',
+                            },
+                          })
+                        }
+                      />
+                      <span>{s.label}</span>
+                    </label>
+                    <select
+                      value={mode}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          screenPermissions: { ...form.screenPermissions, [s.key]: e.target.value },
+                        })
+                      }
+                      className="bg-zinc-950 border border-zinc-800 rounded px-2 py-0.5 text-[11px] text-zinc-200"
+                    >
+                      <option value="full">Full Access</option>
+                      <option value="read_only">Read Only</option>
+                      <option value="locked">Locked</option>
+                    </select>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          {/* Feature Permissions Matrix */}
-          <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2">
-            <div className="text-xs font-semibold text-zinc-200">Feature Access Modes</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {FEATURE_KEYS.map((f) => (
-                <div key={f.key} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-zinc-300">{f.label}</span>
-                  <select
-                    value={form.featurePermissions[f.key] || 'full'}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        featurePermissions: { ...form.featurePermissions, [f.key]: e.target.value },
-                      })
-                    }
-                    className="bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-[11px] text-zinc-200"
-                  >
-                    <option value="full">Full Access</option>
-                    <option value="read_only">Read Only</option>
-                    <option value="locked">Locked</option>
-                  </select>
+          {/* Feature Permissions Grouped by Category */}
+          <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-3">
+            <div className="font-semibold text-zinc-200">Feature Permissions by Category (12 Features)</div>
+            {FEATURE_GROUPS.map((group) => (
+              <div key={group.category} className="space-y-1.5">
+                <div className="text-[11px] font-medium text-zinc-400">{group.category}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {group.items.map((f) => {
+                    const mode = form.featurePermissions[f.key] || 'full';
+                    const checked = mode !== 'locked';
+                    return (
+                      <div key={f.key} className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-zinc-900/60 border border-zinc-800/60">
+                        <label className="flex items-center gap-2 text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                featurePermissions: {
+                                  ...form.featurePermissions,
+                                  [f.key]: e.target.checked ? 'full' : 'locked',
+                                },
+                              })
+                            }
+                          />
+                          <span>{f.label}</span>
+                        </label>
+                        <select
+                          value={mode}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              featurePermissions: { ...form.featurePermissions, [f.key]: e.target.value },
+                            })
+                          }
+                          className="bg-zinc-950 border border-zinc-800 rounded px-2 py-0.5 text-[11px] text-zinc-200"
+                        >
+                          <option value="full">Full Access</option>
+                          <option value="read_only">Read Only</option>
+                          <option value="locked">Locked</option>
+                        </select>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
-            </div>
+              </div>
+            ))}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">Display Feature Bullets (one per line)</label>
+            <label className="block font-medium text-zinc-300 mb-1">Display Feature Bullets (one per line)</label>
             <textarea
-              rows={4}
+              rows={3}
               value={form.featuresText}
               onChange={(e) => setForm({ ...form, featuresText: e.target.value })}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200"
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800/80">
-            <button
-              type="button"
-              onClick={closeModal}
-              className="px-3 py-1.5 rounded-lg border border-zinc-800 text-xs font-medium text-zinc-400 hover:text-zinc-200"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white disabled:opacity-50"
-            >
-              {submitting ? 'Saving...' : modalMode === 'create' ? 'Create Plan' : 'Save Changes'}
-            </button>
+          {/* Plan Summary & Confirmation */}
+          <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-900/60 space-y-2">
+            <div className="font-semibold text-zinc-200">Effective Entitlement Summary</div>
+            <div className="text-[11px] text-zinc-400">
+              {form.currencySymbol}{form.price}/{form.durationDays}d •{' '}
+              {enabledScreenCount}/{SCREEN_KEYS.length} screens accessible •{' '}
+              {enabledFeatureCount}/{FEATURE_KEYS.length} features accessible •{' '}
+              Quotas: {form.unlimitedStudents ? 'Unlimited' : form.maxStudents} students,{' '}
+              {form.unlimitedBatches ? 'Unlimited' : form.maxBatches} batches,{' '}
+              {form.unlimitedStaff ? 'Unlimited' : form.maxStaff} staff.
+            </div>
+            {modalMode === 'edit' && (
+              <label className="flex items-center gap-2 text-[11px] text-amber-300 pt-1">
+                <input
+                  type="checkbox"
+                  checked={confirmSaveImpact}
+                  onChange={(e) => setConfirmSaveImpact(e.target.checked)}
+                />
+                <span>
+                  I understand this creates plan v{(selectedPlan?.version || 1) + 1} for new purchases while preserving existing subscribers&apos; snapshots.
+                </span>
+              </label>
+            )}
           </div>
         </form>
-      </Modal>
+      </DetailsDialog>
 
-      {/* Modal: View Plan Details */}
-      <Modal
+      {/* DetailsDialog: View Plan */}
+      <DetailsDialog
         isOpen={modalMode === 'view' && Boolean(selectedPlan)}
         onClose={closeModal}
-        title={selectedPlan ? `Plan Details — ${selectedPlan.name}` : 'Plan Details'}
-        description={selectedPlan?.description || 'Complete entitlements, quotas, and permission configuration.'}
+        title={selectedPlan ? `${selectedPlan.name}` : 'Plan Details'}
+        subtitle={selectedPlan ? `ID: ${selectedPlan.id} • Version v${selectedPlan.version || 1}` : ''}
+        footer={
+          <button
+            type="button"
+            onClick={closeModal}
+            className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200"
+          >
+            Close
+          </button>
+        }
       >
         {selectedPlan && (
-          <div className="space-y-4 text-xs max-h-[70vh] overflow-y-auto pr-1">
-            <div className="grid grid-cols-2 gap-2 font-mono bg-zinc-950 p-3 rounded-lg border border-zinc-800">
-              <div><span className="text-zinc-500">ID:</span> {selectedPlan.id}</div>
-              <div><span className="text-zinc-500">Version:</span> v{selectedPlan.version || 1}</div>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 font-mono">
               <div><span className="text-zinc-500">Price:</span> {selectedPlan.currencySymbol || '₹'}{selectedPlan.price ?? selectedPlan.priceINR}</div>
               <div><span className="text-zinc-500">Annual:</span> {selectedPlan.currencySymbol || '₹'}{selectedPlan.annualPrice ?? selectedPlan.annualPriceINR}</div>
               <div><span className="text-zinc-500">Duration:</span> {selectedPlan.durationDays} days</div>
@@ -785,19 +904,47 @@ export default function PlansView({ plans = [], onAction, loading, error, succes
                 ))}
               </div>
             </div>
-
-            <div className="flex justify-end pt-2 border-t border-zinc-800">
-              <button
-                type="button"
-                onClick={closeModal}
-                className="px-4 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200"
-              >
-                Close
-              </button>
-            </div>
           </div>
         )}
-      </Modal>
+      </DetailsDialog>
+
+      {/* DetailsDialog: Confirm Activate/Deactivate/Archive */}
+      <DetailsDialog
+        isOpen={modalMode === 'confirm_status' && Boolean(pendingStatusAction)}
+        onClose={closeModal}
+        title={
+          pendingStatusAction?.type === 'archive'
+            ? `Archive Plan — ${pendingStatusAction?.plan?.name}`
+            : `${pendingStatusAction?.plan?.isActive !== false ? 'Deactivate' : 'Activate'} Plan — ${pendingStatusAction?.plan?.name}`
+        }
+        subtitle="Existing subscribers retain their active subscription terms."
+        footer={
+          <>
+            <button type="button" onClick={closeModal} className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400">
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleConfirmStatusAction}
+              className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-medium disabled:opacity-50"
+            >
+              {submitting ? 'Applying...' : 'Confirm'}
+            </button>
+          </>
+        }
+      >
+        {localError && (
+          <div className="p-2.5 rounded-lg border border-red-800/50 bg-red-950/40 text-red-300 mb-3">
+            {localError}
+          </div>
+        )}
+        <p className="text-zinc-300">
+          {pendingStatusAction?.type === 'archive'
+            ? `Archive plan "${pendingStatusAction?.plan?.name}"? It will be hidden from new purchases while preserving historical subscription records.`
+            : `${pendingStatusAction?.plan?.isActive !== false ? 'Deactivate' : 'Activate'} plan "${pendingStatusAction?.plan?.name}" for public checkout?`}
+        </p>
+      </DetailsDialog>
     </div>
   );
 }

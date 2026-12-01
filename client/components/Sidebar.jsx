@@ -4,19 +4,32 @@ import {
   Building2,
   CreditCard,
   Sliders,
+  ToggleLeft,
+  Settings,
+  Megaphone,
+  FileSpreadsheet,
+  LifeBuoy,
   ShieldAlert,
-  ExternalLink,
+  Users,
 } from 'lucide-react';
+import { PERMISSIONS, hasPermission } from '../utils/rbac.js';
 
 const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-  { id: 'institutes', label: 'Institutes', icon: Building2 },
-  { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard },
-  { id: 'plans', label: 'Pricing & Plans', icon: Sliders },
-  { id: 'audit', label: 'Security & Audit', icon: ShieldAlert },
+  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard, permission: PERMISSIONS.VIEW_DASHBOARD },
+  { id: 'institutes', label: 'Institutes', icon: Building2, permission: PERMISSIONS.VIEW_INSTITUTES },
+  { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard, permission: PERMISSIONS.VIEW_SUBSCRIPTIONS },
+  { id: 'plans', label: 'Pricing & Plans', icon: Sliders, permission: PERMISSIONS.VIEW_PLANS },
+  { id: 'features', label: 'Features', icon: ToggleLeft, permission: PERMISSIONS.VIEW_PLANS },
+  { id: 'app-config', label: 'App Config', icon: Settings, permission: PERMISSIONS.VIEW_DASHBOARD },
+  { id: 'announcements', label: 'Announcements', icon: Megaphone, permission: PERMISSIONS.VIEW_DASHBOARD },
+  { id: 'data-transfer', label: 'Import / Export', icon: FileSpreadsheet, permission: PERMISSIONS.EXPORT_DATA },
+  { id: 'support', label: 'Support & Ops', icon: LifeBuoy, permission: PERMISSIONS.VIEW_SUPPORT },
+  { id: 'audit', label: 'Security & Audit', icon: ShieldAlert, permission: PERMISSIONS.VIEW_AUDIT },
+  { id: 'admins', label: 'Admin Users', icon: Users, permission: PERMISSIONS.MANAGE_ADMINS },
 ];
 
-export default function Sidebar({ currentTab, onSelectTab, mobileOpen, onCloseMobile }) {
+export default function Sidebar({ user, currentTab, onSelectTab, mobileOpen, onCloseMobile }) {
+  const visibleItems = NAV_ITEMS.filter((item) => hasPermission(user, item.permission));
   return (
     <>
       {/* Mobile Backdrop */}
@@ -37,7 +50,7 @@ export default function Sidebar({ currentTab, onSelectTab, mobileOpen, onCloseMo
           <div className="px-3 pb-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500 font-mono">
             Navigation
           </div>
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             const isActive = currentTab === item.id;
             return (
