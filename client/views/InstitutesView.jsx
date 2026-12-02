@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import Modal from '../components/Modal.jsx';
 import DataTable, { StatusBadge } from '../components/DataTable.jsx';
+import EntityCell from '../components/EntityCell.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
 import { formatDate } from '../utils/format.js';
-import { Check, Copy, Plus, RefreshCw, Sliders } from 'lucide-react';
+import { Plus, RefreshCw, Sliders } from 'lucide-react';
+import InstituteDataSection from '../components/InstituteDataSection.jsx';
 
 function getPlanMode(feature, plan) {
   if (!plan) return 'no_plan';
@@ -73,7 +75,7 @@ export default function InstitutesView({
   const [accountFilter, setAccountFilter] = useState('all');
   const [selectedInstitute, setSelectedInstitute] = useState(null);
   const [modalType, setModalType] = useState(null); // 'create' | 'activate' | 'trial' | 'revoke' | 'details'
-  const [copiedId, setCopiedId] = useState(null);
+  const [showInstituteData, setShowInstituteData] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState(null);
 
@@ -115,11 +117,13 @@ export default function InstitutesView({
     });
   }, [institutes, statusFilter, accountFilter]);
 
-  const handleCopy = (id) => {
-    navigator.clipboard.writeText(id);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
+  const planNameById = useMemo(() => {
+    const map = new Map();
+    for (const plan of plans) {
+      if (plan.id) map.set(String(plan.id).toLowerCase(), plan.name || plan.id);
+    }
+    return map;
+  }, [plans]);
 
   const openModal = (inst, type) => {
     setSelectedInstitute(inst);
@@ -364,29 +368,16 @@ export default function InstitutesView({
       key: 'name',
       label: 'Institute',
       sortable: true,
-      render: (inst) => {
-        const instId = inst.id || inst._id || 'unknown';
-        return (
-          <div>
-            <div className="font-medium text-zinc-200">{inst.name || 'Unnamed Institute'}</div>
-            <div className="text-zinc-400 text-[11px]">{inst.email || 'No email'}</div>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <code className="text-[10px] font-mono text-zinc-500">{instId}</code>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleCopy(instId);
-                }}
-                title="Copy UID"
-                className="text-zinc-500 hover:text-zinc-300"
-              >
-                {copiedId === instId ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
-              </button>
-            </div>
-          </div>
-        );
-      },
+      sortValue: (inst) => inst.name || inst.id || '',
+      render: (inst) => (
+        <EntityCell
+          title={inst.name || 'Unnamed institute'}
+          subtitle={
+            [inst.email, inst.phone].filter(Boolean).join(' · ') || 'No contact on file'
+          }
+          id={inst.id || inst._id}
+        />
+      ),
     },
     {
       key: 'accountStatus',
@@ -399,9 +390,14 @@ export default function InstitutesView({
       key: 'planTier',
       label: 'Plan',
       sortable: true,
-      render: (inst) => (
-        <span className="font-mono text-[11px] text-zinc-300">{inst.planTier || 'None'}</span>
-      ),
+      sortValue: (inst) =>
+        planNameById.get(String(inst.planTier || '').toLowerCase()) || inst.planTier || '',
+      render: (inst) => {
+        const tier = inst.planTier || '';
+        if (!tier) return <span className="text-zinc-500">No plan</span>;
+        const planName = planNameById.get(String(tier).toLowerCase());
+        return <EntityCell title={planName || tier} id={planName ? tier : null} titleMono={!planName} />;
+      },
     },
     {
       key: 'subscriptionStatus',
@@ -412,7 +408,7 @@ export default function InstitutesView({
     },
     {
       key: 'effectiveAccess',
-      label: 'Effective Access',
+      label: 'Access',
       sortable: true,
       sortValue: (inst) => getEffectiveAccess(inst).label,
       render: (inst) => {
@@ -425,8 +421,8 @@ export default function InstitutesView({
       label: 'Usage',
       align: 'right',
       render: (inst) => (
-        <span className="font-mono text-[11px] text-zinc-400">
-          {inst.studentsCount ?? 0} students • {inst.batchesCount ?? 0} batches
+        <span className="text-[11px] text-zinc-400 tabular-nums">
+          {inst.studentsCount ?? 0} students · {inst.batchesCount ?? 0} batches
         </span>
       ),
     },
@@ -436,10 +432,10 @@ export default function InstitutesView({
       sortable: true,
       sortValue: (inst) => inst.createdAt || '',
       render: (inst) => (
-        <div className="font-mono text-[11px] text-zinc-400">
-          <div>Reg: {formatDate(inst.createdAt)}</div>
+        <div className="text-[11px] text-zinc-400">
+          <div>Joined {formatDate(inst.createdAt)}</div>
           <div className="text-[10px] text-zinc-500">
-            Act: {formatDate(inst.lastSyncedAt || inst.updatedAt)}
+            Active {formatDate(inst.lastSyncedAt || inst.updatedAt)}
           </div>
         </div>
       ),
@@ -470,7 +466,7 @@ export default function InstitutesView({
               }}
               className="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-700/40 text-[11px] font-medium"
             >
-              Assign Plan
+              Assign plan
             </button>
           )}
           {canGrantTrial && (
@@ -492,7 +488,7 @@ export default function InstitutesView({
 
   return (
     <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Institutes</h1>
           <p className="text-xs text-zinc-400 mt-1">
@@ -535,8 +531,8 @@ export default function InstitutesView({
         rows={filtered}
         columns={columns}
         rowKey={(r) => r.id || r._id}
-        searchPlaceholder="Search by institute name, email, or UID..."
-        searchFields={['name', 'email', 'id', '_id']}
+        searchPlaceholder="Search by institute name, email, phone, or ID..."
+        searchFields={['name', 'email', 'phone', 'id', '_id', 'instituteId']}
         filters={[
           {
             id: 'accountStatus',
@@ -1300,6 +1296,18 @@ export default function InstitutesView({
             </div>
           );
         })()}
+        {showInstituteData && selectedInstitute && (
+          <InstituteDataSection
+            institute={selectedInstitute}
+            institutes={institutes}
+            plans={plans}
+            features={features}
+            user={user}
+            onAction={onAction}
+            showInstituteData={showInstituteData}
+            setShowInstituteData={setShowInstituteData}
+          />
+        )}
       </DetailsDialog>
     </div>
   );

@@ -2,9 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import DataTable, { StatusBadge } from '../components/DataTable.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
+import EntityCell from '../components/EntityCell.jsx';
 import { formatDateTime } from '../utils/format.js';
 
-export default function AuditView({ logs = [], loading, error }) {
+export default function AuditView({ logs = [], institutes = [], admins = [], loading, error }) {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [actorFilter, setActorFilter] = useState('');
@@ -40,6 +41,44 @@ export default function AuditView({ logs = [], loading, error }) {
       return true;
     });
   }, [logs, dateFrom, dateTo, actorFilter, instituteFilter, actionFilter, categoryFilter, outcomeFilter]);
+
+  const instituteById = useMemo(() => {
+    const map = new Map();
+    for (const inst of institutes) {
+      const id = inst.instituteId || inst.id || inst._id;
+      if (id) map.set(String(id), inst);
+    }
+    return map;
+  }, [institutes]);
+
+  const adminByUid = useMemo(() => {
+    const map = new Map();
+    for (const adm of admins) {
+      if (adm.uid) map.set(String(adm.uid), adm);
+      if (adm.email) map.set(String(adm.email).toLowerCase(), adm);
+    }
+    return map;
+  }, [admins]);
+
+  const resolveInstitute = (log) => {
+    const id = log.targetInstituteId || log.instituteId || '';
+    return id ? instituteById.get(String(id)) : null;
+  };
+
+  const resolveActor = (log) => {
+    const raw = log.performedBy || log.operator || log.adminEmail || '';
+    if (!raw) return null;
+    return adminByUid.get(String(raw)) || adminByUid.get(String(raw).toLowerCase()) || null;
+  };
+
+  const selectedActor = selectedLog ? resolveActor(selectedLog) : null;
+  const selectedInstitute = selectedLog ? resolveInstitute(selectedLog) : null;
+  const selectedActorRaw = selectedLog
+    ? selectedLog.performedBy || selectedLog.operator || selectedLog.adminEmail || ''
+    : '';
+  const selectedInstituteId = selectedLog
+    ? selectedLog.targetInstituteId || selectedLog.instituteId || ''
+    : '';
 
   const handleExportFiltered = () => {
     const params = new URLSearchParams();
@@ -93,23 +132,41 @@ export default function AuditView({ logs = [], loading, error }) {
       key: 'targetInstituteId',
       label: 'Institute',
       sortable: true,
-      sortValue: (log) => log.targetInstituteId || log.instituteId || '',
-      render: (log) => (
-        <span className="font-mono text-[11px] text-zinc-300">
-          {log.targetInstituteId || log.instituteId || '—'}
-        </span>
-      ),
+      sortValue: (log) => instituteById.get(String(log.targetInstituteId || log.instituteId || ''))?.name || log.targetInstituteId || log.instituteId || '',
+      render: (log) => {
+        const id = log.targetInstituteId || log.instituteId || '';
+        if (!id) return <span className="text-zinc-600">—</span>;
+        const inst = instituteById.get(String(id));
+        return (
+          <EntityCell
+            title={inst?.name || id}
+            subtitle={inst?.email || undefined}
+            id={inst?.name ? id : null}
+            titleMono={!inst?.name}
+          />
+        );
+      },
     },
     {
       key: 'actor',
       label: 'Actor',
       sortable: true,
       sortValue: (log) => log.performedBy || log.operator || log.adminEmail || '',
-      render: (log) => (
-        <span className="font-mono text-[11px] text-zinc-300">
-          {log.performedBy || log.operator || log.adminEmail || '—'}
-        </span>
-      ),
+      render: (log) => {
+        const raw = log.performedBy || log.operator || log.adminEmail || '';
+        if (!raw) return <span className="text-zinc-600">—</span>;
+        const adm = resolveActor(log);
+        const title = adm?.name || adm?.email || raw;
+        const looksLikeEmail = String(title).includes('@');
+        return (
+          <EntityCell
+            title={title}
+            subtitle={adm?.name && adm?.email ? adm.email : undefined}
+            id={adm && (adm.name || adm.email) ? raw : looksLikeEmail ? null : raw}
+            titleMono={!adm && !looksLikeEmail}
+          />
+        );
+      },
     },
     {
       key: 'details',
@@ -132,7 +189,7 @@ export default function AuditView({ logs = [], loading, error }) {
 
   return (
     <div className="space-y-6 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-800/80">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Audit log</h1>
           <p className="text-xs text-zinc-400 mt-1">
@@ -174,14 +231,14 @@ export default function AuditView({ logs = [], loading, error }) {
           type="text"
           value={actorFilter}
           onChange={(e) => setActorFilter(e.target.value)}
-          placeholder="Actor UID/email..."
+          placeholder="Actor name or email..."
           className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
         />
         <input
           type="text"
           value={instituteFilter}
           onChange={(e) => setInstituteFilter(e.target.value)}
-          placeholder="Institute ID..."
+          placeholder="Institute name or ID..."
           className="px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
         />
         <select
@@ -227,8 +284,21 @@ export default function AuditView({ logs = [], loading, error }) {
         rows={filtered}
         columns={columns}
         rowKey={(r, idx) => r.id || `${r.timestamp}-${idx}`}
-        searchPlaceholder="Search reason, actor, institute, or correlation ID..."
-        searchFields={['action', 'targetInstituteId', 'instituteId', 'performedBy', 'operator', 'reason', 'correlationId', 'requestId']}
+        searchPlaceholder="Search by institute, actor, reason, or correlation ID..."
+        searchFields={[
+          'action',
+          'targetInstituteId',
+          'instituteId',
+          'performedBy',
+          'operator',
+          'reason',
+          'correlationId',
+          'requestId',
+          (log) => resolveInstitute(log)?.name,
+          (log) => resolveInstitute(log)?.email,
+          (log) => resolveActor(log)?.name,
+          (log) => resolveActor(log)?.email,
+        ]}
         loading={loading}
         emptyMessage="No audit records match the selected filters."
         onRowClick={(log) => setSelectedLog(log)}
@@ -238,7 +308,7 @@ export default function AuditView({ logs = [], loading, error }) {
       <DetailsDialog
         isOpen={Boolean(selectedLog)}
         onClose={() => setSelectedLog(null)}
-        title={selectedLog?.action || 'Audit Event Details'}
+        title={selectedLog?.action || 'Audit event'}
         subtitle={selectedLog?.timestamp ? formatDateTime(selectedLog.timestamp) : ''}
       >
         {selectedLog && (
@@ -246,15 +316,25 @@ export default function AuditView({ logs = [], loading, error }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
                 <div className="text-zinc-500">Actor</div>
-                <div className="text-zinc-200 font-mono mt-0.5">
-                  {selectedLog.performedBy || selectedLog.operator || selectedLog.adminEmail || '—'}
+                <div className="text-zinc-200 mt-0.5">
+                  {selectedActor?.name || selectedActor?.email || selectedActorRaw || '—'}
                 </div>
+                {selectedActor?.uid && selectedActorRaw && (
+                  <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                    {selectedActorRaw}
+                  </div>
+                )}
               </div>
               <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
-                <div className="text-zinc-500">Target Institute</div>
-                <div className="text-zinc-200 font-mono mt-0.5">
-                  {selectedLog.targetInstituteId || selectedLog.instituteId || '—'}
+                <div className="text-zinc-500">Target institute</div>
+                <div className="text-zinc-200 mt-0.5">
+                  {selectedInstitute?.name || selectedInstituteId || '—'}
                 </div>
+                {selectedInstitute?.name && selectedInstituteId && (
+                  <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                    {selectedInstituteId}
+                  </div>
+                )}
               </div>
               <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
                 <div className="text-zinc-500">Category / Outcome</div>

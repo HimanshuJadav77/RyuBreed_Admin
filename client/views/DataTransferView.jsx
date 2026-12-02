@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Upload, FileSpreadsheet, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import DataTable from '../components/DataTable.jsx';
+import EntityCell from '../components/EntityCell.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { isSuperAdmin } from '../utils/rbac.js';
 
@@ -17,6 +18,15 @@ export default function DataTransferView({
   const [activeTab, setActiveTab] = useState('import');
   const [localError, setLocalError] = useState(null);
   const [localSuccess, setLocalSuccess] = useState(null);
+
+  const instById = useMemo(() => {
+    const map = new Map();
+    for (const inst of institutes) {
+      const id = inst.instituteId || inst.id || inst._id;
+      if (id) map.set(String(id), inst);
+    }
+    return map;
+  }, [institutes]);
 
   // Import state
   const importableCategories = useMemo(
@@ -284,10 +294,26 @@ export default function DataTransferView({
         </span>
       ),
     },
-    { key: 'instituteId', label: 'Institute ID' },
+    {
+      key: 'instituteId',
+      label: 'Institute',
+      render: (r) => {
+        const id = r.instituteId || '';
+        if (!id) return <span className="text-zinc-600">—</span>;
+        const inst = instById.get(String(id));
+        return (
+          <EntityCell
+            title={inst?.name || id}
+            subtitle={inst?.email || undefined}
+            id={inst?.name ? id : null}
+            titleMono={!inst?.name}
+          />
+        );
+      },
+    },
     {
       key: 'record',
-      label: 'Record Key / Name',
+      label: 'Record',
       render: (r) => r.name || r.studentName || r.id || r.instituteId || '—',
     },
   ];
@@ -300,8 +326,26 @@ export default function DataTransferView({
   ];
 
   const exportJobColumns = [
-    { key: 'jobId', label: 'Job ID' },
-    { key: 'scope', label: 'Scope' },
+    {
+      key: 'jobId',
+      label: 'Job',
+      render: (j) => <EntityCell title="Export job" id={j.jobId} />,
+    },
+    {
+      key: 'scope',
+      label: 'Scope',
+      render: (j) => {
+        const scope = j.scope || '';
+        if (!scope) return <span className="text-zinc-600">—</span>;
+        const inst = instById.get(String(scope));
+        if (inst) return <EntityCell title={inst.name} id={scope} />;
+        const labels = String(scope)
+          .split(',')
+          .map((s) => instById.get(s.trim())?.name || s.trim())
+          .filter(Boolean);
+        return <span className="text-[11px] text-zinc-400">{labels.join(', ') || scope}</span>;
+      },
+    },
     {
       key: 'status',
       label: 'Status',
@@ -323,7 +367,7 @@ export default function DataTransferView({
     { key: 'totalRows', label: 'Rows' },
     {
       key: 'actions',
-      label: 'Action',
+      label: 'Download',
       render: (j) =>
         j.status === 'completed' ? (
           <a
@@ -345,9 +389,9 @@ export default function DataTransferView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Import & export</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Import & export</h1>
           <p className="text-sm text-zinc-400 mt-0.5">
             Bulk Excel import and institute data export.
           </p>
@@ -534,7 +578,15 @@ export default function DataTransferView({
                 columns={previewColumns}
                 rowKey={(r, i) => `${r.worksheet}-${r.row}-${i}`}
                 searchPlaceholder="Filter preview rows..."
-                searchFields={['worksheet', 'status', 'instituteId', 'name', 'studentName', 'id']}
+                searchFields={[
+                  'worksheet',
+                  'status',
+                  'instituteId',
+                  'name',
+                  'studentName',
+                  'id',
+                  (r) => instById.get(String(r.instituteId || ''))?.name,
+                ]}
                 pageSize={10}
               />
 
@@ -708,7 +760,17 @@ export default function DataTransferView({
             columns={exportJobColumns}
             rowKey={(j) => j.jobId}
             searchPlaceholder="Search export jobs..."
-            searchFields={['jobId', 'scope', 'status']}
+            searchFields={[
+              'jobId',
+              'scope',
+              'status',
+              (j) =>
+                String(j.scope || '')
+                  .split(',')
+                  .map((s) => instById.get(s.trim())?.name)
+                  .filter(Boolean)
+                  .join(' '),
+            ]}
             emptyMessage="No export jobs started in this session."
             pageSize={10}
           />

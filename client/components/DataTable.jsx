@@ -161,7 +161,7 @@ export default function DataTable({
                           : 'none'
                         : undefined
                     }
-                    className={`py-2.5 px-3 font-medium whitespace-nowrap ${
+                    className={`py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500 whitespace-nowrap ${
                       col.align === 'right' ? 'text-right' : 'text-left'
                     }`}
                   >
@@ -169,7 +169,7 @@ export default function DataTable({
                       <button
                         type="button"
                         onClick={() => toggleSort(col.key)}
-                        className="inline-flex items-center gap-1 hover:text-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50 rounded"
+                        className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50 rounded"
                       >
                         <span>{col.label}</span>
                         <ArrowUpDown size={11} className={sortCol === col.key ? 'text-indigo-400' : 'text-zinc-600'} />
@@ -204,12 +204,12 @@ export default function DataTable({
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
                     className={`${
                       onRowClick ? 'cursor-pointer' : ''
-                    } hover:bg-zinc-900/60 transition-colors duration-150`}
+                    } hover:bg-zinc-800/40 transition-colors duration-150`}
                   >
                     {columns.map((col) => (
                       <td
                         key={col.key}
-                        className={`py-2.5 px-3 ${col.align === 'right' ? 'text-right' : 'text-left'} ${
+                        className={`py-2 px-3.5 align-middle ${col.align === 'right' ? 'text-right' : 'text-left'} ${
                           col.numeric ? 'tabular-nums' : ''
                         }`}
                       >

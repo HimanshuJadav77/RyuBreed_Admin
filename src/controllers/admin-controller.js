@@ -5,6 +5,7 @@ import {
   normalizeAdminRole,
   resolvePermissionsForRole,
 } from '../middleware/rbac.js';
+import { WORKSHEET_DEFS } from '../services/excel-schema.js';
 
 const workerClient = new WorkerApiClient();
 
@@ -108,7 +109,7 @@ export class AdminController {
         });
       }
 
-      const db = getFirestore();
+      db = db || getFirestore();
       const auth = getAuth();
 
       // Get count of registered Firebase users using Admin SDK
@@ -188,7 +189,7 @@ export class AdminController {
         // Fallback to direct Firestore Admin SDK only if credentials are configured
         if (hasDirectFirestoreAccess()) {
           try {
-            const db = getFirestore();
+            db = db || getFirestore();
             const snap = await db.collection('institutes').limit(50).get();
             snap.forEach((doc) => {
               const data = doc.data();
@@ -209,7 +210,7 @@ export class AdminController {
       // Enrich institutes with academic footprint and license mirror (students, batches, license status)
       if (hasDirectFirestoreAccess() && institutes.length > 0) {
         try {
-          const db = getFirestore();
+          db = db || getFirestore();
           await Promise.all(
             institutes.map(async (inst) => {
               const instId = inst.id || inst._id;
@@ -288,7 +289,7 @@ export class AdminController {
         // Fallback to direct Firestore Admin SDK only if credentials are configured
         if (hasDirectFirestoreAccess()) {
           try {
-            const db = getFirestore();
+            db = db || getFirestore();
             let query = db.collection('subscriptions');
             if (statusFilter !== 'all') {
               query = query.where('status', '==', statusFilter);
@@ -350,7 +351,7 @@ export class AdminController {
         // Fallback to direct Firestore Admin SDK only if credentials are configured
         if (hasDirectFirestoreAccess()) {
           try {
-            const db = getFirestore();
+            db = db || getFirestore();
             const snap = await db.collection('subscription_audit_logs').limit(100).get();
             snap.forEach((doc) => {
               const d = doc.data();
@@ -498,7 +499,7 @@ export class AdminController {
       } catch (workerErr) {
         if (hasDirectFirestoreAccess()) {
           try {
-            const db = getFirestore();
+            db = db || getFirestore();
             const doc = await db.doc('system_config/plans').get();
             if (doc.exists && Array.isArray(doc.data()?.plans)) {
               plans = doc.data().plans;
@@ -1213,6 +1214,523 @@ export class AdminController {
         id,
       });
     } catch (e) {
+      return res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
+  // ---- Institute Data Single-Record CRUD (Phase B) ----
+  // Supported entity types and their Firestore subcollection/collection names
+  // aligned with src/services/excel-schema.js WORKSHEET_DEFS
+  static async _getInstituteCollection(entity) {
+    const defs = {
+      students: 'students',
+      batches: 'batches',
+      staff: 'settings/staff_directory',
+      attendance: 'attendanceRecords',
+      feeStructures: 'feeStructures',
+      feePayments: 'feePayments',
+      homeworks: 'homeworks',
+      tests: 'tests',
+      studyMaterials: 'studyMaterials',
+      lessonPlans: 'lessonPlans',
+    };
+    return defs[entity];
+  }
+
+  static async _instituteDbRef(db, instituteId, entity) {
+    const collection = AdminController._getInstituteCollection(entity);
+    if (!collection) return null;
+    // Some entities are top-level collections scoped by instituteId,
+    // some are subcollections under institutes/{id}/
+    if (entity === 'staff') {
+      return db.collection('institutes').doc(instituteId).collection(collection);
+    }
+    if (entity === 'attendance' || entity === 'feePayments') {
+      return db.collection('institutes').doc(instituteId).collection(collection);
+    }
+    // Top-level collections but we filter by instituteId in queries
+    return db.collection(collection);
+  }
+
+  static async getInstituteData(req, res) {
+    try {
+      const { instituteId } = req.params;
+      const { entity } = req.params;
+
+      // Validate entity type
+      const validEntities = [
+        'students', 'batches', 'staff', 'attendance',
+        'feeStructures', 'feePayments', 'homeworks', 'tests',
+        'studyMaterials', 'lessonPlans',
+      ];
+      if (!validEntities.includes(entity)) {
+        return res.status(400).json({ success: false, error: 'Invalid entity type.' });
+      }
+
+      // Verify institute exists (best-effort, tolerate 403)
+      let db;
+      try {
+        const hasAcc = hasDirectFirestoreAccess();
+        if (hasAcc) {
+          db = getFirestore();
+          const instSnap = await db.collection('institutes').doc(instituteId).get();
+          if (!instSnap.exists) {
+            return res.status(404).json({ success: false, error: 'Institute not found.' });
+          }
+        } else {
+          return res.status(404).json({ success: false, error: 'Institute not found.' });
+        }
+      } catch {
+        // Best-effort: continue even if institute lookup fails
+      }
+
+      db = db || getFirestore();
+      const collectionRef = AdminController._instituteDbRef(db, instituteId, entity);
+
+      if (!collectionRef) {
+        return res.status(400).json({ success: false, error: 'Unknown entity type.' });
+      }
+
+      // List records, scoped to instituteId where applicable
+      let docs = [];
+      try {
+        if (entity === 'staff') {
+          const snap = await collectionRef.get();
+          snap.forEach((doc) => {
+            const d = doc.data() || {};
+            d.id = doc.id;
+            // Filter: only return staff for this institute
+            if (d.instituteId === instituteId || d.instituteId === instituteId) {
+              docs.push(d);
+            }
+          });
+        } else if (entity === 'attendance' || entity === 'feePayments') {
+          const snap = await collectionRef.where('instituteId', '==', instituteId).get();
+          snap.forEach((doc) => {
+            const d = doc.data() || {};
+            d.id = doc.id;
+            docs.push(d);
+          });
+        } else {
+          // For top-level collections (feeStructures, homeworks, tests, studyMaterials, lessonPlans)
+          // we need to filter client-side or use a query with instituteId where possible
+          // Try direct where clause first, fall back to all records
+          try {
+            const snap = await collectionRef.where('instituteId', '==', instituteId).get();
+            snap.forEach((doc) => {
+              const d = doc.data() || {};
+              d.id = doc.id;
+              docs.push(d);
+            });
+          } catch {
+            // If query fails (e.g., field doesn't exist in doc), fetch all and filter
+            const snap = await collectionRef.limit(50).get();
+            snap.forEach((doc) => {
+              const d = doc.data() || {};
+              if (d.instituteId === instituteId) {
+                d.id = doc.id;
+                docs.push(d);
+              }
+            });
+          }
+        }
+      } catch (e) {
+        console.error('[AdminController] getInstituteData error:', e.message);
+      }
+
+      if (isJsonRequest(req)) {
+        return res.json({
+          success: true,
+          entity,
+          instituteId,
+          records: docs,
+          user: req.session.adminUser,
+        });
+      }
+      // For non-JSON requests, render a partial view or redirect
+      return res.json({ success: true, entity, instituteId, records: docs });
+    } catch (e) {
+      if (isJsonRequest(req)) {
+        return res.status(500).json({ success: false, error: e.message });
+      }
+      return res.status(500).json({ success: false, error: e.message });
+    }
+  }
+
+  static async getInstituteRecord(req, res) {
+    try {
+      const { instituteId, entity, recordId } = req.params;
+
+      // Validate entity type
+      const validEntities = [
+        'students', 'batches', 'staff', 'attendance',
+        'feeStructures', 'feePayments', 'homeworks', 'tests',
+        'studyMaterials', 'lessonPlans',
+      ];
+      if (!validEntities.includes(entity)) {
+        return res.status(400).json({ success: false, error: 'Invalid entity type.' });
+      }
+
+      db = db || getFirestore();
+      const collectionRef = AdminController._instituteDbRef(db, instituteId, entity);
+
+      if (!collectionRef) {
+        return res.status(400).json({ success: false, error: 'Unknown entity type.' });
+      }
+
+      let doc;
+      if (entity === 'staff') {
+        doc = await collectionRef.doc(recordId).get();
+      } else {
+        doc = await collectionRef.doc(recordId).get();
+      }
+
+      if (!doc.exists) {
+        return res.status(404).json({ success: false, error: 'Record not found.' });
+      }
+
+      const data = doc.data() || {};
+      data.id = doc.id;
+
+      // Best-effort institute name resolution for audit UI
+      try {
+        const instSnap = await db.collection('institutes').doc(instituteId).get();
+        if (instSnap.exists) {
+          data.instituteName = instSnap.data()?.name || '';
+        }
+      } catch {}
+
+      if (isJsonRequest(req)) {
+        return res.json({
+          success: true,
+          entity,
+          instituteId,
+          record: data,
+          user: req.session.adminUser,
+        });
+      }
+      return res.json({ success: true, entity, instituteId, record: data });
+    } catch (e) {
+      if (isJsonRequest(req)) {
+        return res.status(500).json({ success: false, error: e.message });
+      }
+      return res.status(500).json({ success: false, error: e.message });
+    }
+  }
+
+  static async createInstituteData(req, res) {
+    try {
+      const { instituteId } = req.params;
+      const { entity } = req.params;
+      const payload = { ...req.body, instituteId };
+
+      // Validate entity type
+      const validEntities = [
+        'students', 'batches', 'staff', 'attendance',
+        'feeStructures', 'feePayments', 'homeworks', 'tests',
+        'studyMaterials', 'lessonPlans',
+      ];
+      if (!validEntities.includes(entity)) {
+        return res.status(400).json({ success: false, error: 'Invalid entity type.' });
+      }
+
+      // Verify institute exists (best-effort)
+      let db;
+      try {
+        if (hasDirectFirestoreAccess()) {
+          db = getFirestore();
+          const instSnap = await db.collection('institutes').doc(instituteId).get();
+          if (!instSnap.exists) {
+            return res.status(404).json({ success: false, error: 'Institute not found.' });
+          }
+        } else {
+          return res.status(404).json({ success: false, error: 'Institute not found.' });
+        }
+      } catch {
+        return res.status(404).json({ success: false, error: 'Institute not found.' });
+      }
+
+      db = db || getFirestore();
+      const collectionRef = AdminController._instituteDbRef(db, instituteId, entity);
+
+      if (!collectionRef) {
+        return res.status(400).json({ success: false, error: 'Unknown entity type.' });
+      }
+
+      // Prepare record for Firestore, applying schema-appropriate defaults
+      const now = new Date().toISOString();
+      let cleanPayload = { ...payload, updatedAt: now };
+
+      // Entity-specific validation and normalization based on excel-schema columns
+      const def = WORKSHEET_DEFS[entity];
+      if (def && def.columns) {
+        for (const col of def.columns) {
+          if (col.key === 'instituteId') continue; // already set
+          if (col.key in req.body) {
+            const val = req.body[col.key];
+            // Apply type coercions similar to excel-import parseCellValue
+            if (col.type === 'email') {
+              cleanPayload[col.key] = String(val).toLowerCase();
+            } else if (col.type === 'boolean') {
+              const low = String(val).toLowerCase();
+              if (low === 'true' || low === '1' || low === 'yes') {
+                cleanPayload[col.key] = true;
+              } else if (low === 'false' || low === '0' || low === 'no') {
+                cleanPayload[col.key] = false;
+              }
+            } else if (col.type === 'enum') {
+              const enumVals = col.enumValues || [];
+              const strVal = String(val).trim();
+              const match = enumVals.find((e) => e.toLowerCase() === strVal.toLowerCase());
+              if (match) {
+                cleanPayload[col.key] = match;
+              }
+            } else if (col.type === 'integer_positive' || col.type === 'integer_nonneg') {
+              const n = Number(val);
+              if (!isNaN(n)) {
+                cleanPayload[col.key] = col.type === 'integer_positive' ? Math.max(1, n) : Math.max(0, n);
+              }
+            } else if (col.type === 'number_nonneg' || col.type === 'number_pct') {
+              const n = Number(val);
+              if (!isNaN(n)) {
+                cleanPayload[col.key] = n;
+              }
+            } else {
+              cleanPayload[col.key] = val;
+            }
+          }
+        }
+      }
+
+      // Set createdAt only for new records (not updates)
+      // We'll set it here; consumer can override
+
+      const docRef = collectionRef.doc();
+      await docRef.set(cleanPayload, { merge: true });
+
+      // Audit log
+      try {
+        await db.collection('audit_logs').add({
+          action: `INSTITUTE_${entity.toUpperCase()}_CREATED`,
+          targetInstituteId: instituteId,
+          targetEntity: entity,
+          targetRecordId: docRef.id,
+          operator: req.session.adminUser?.uid || 'unknown',
+          createdAt: now,
+        }).catch(() => {});
+      } catch {
+        // Non-blocking
+      }
+
+      if (isJsonRequest(req)) {
+        return res.json({
+          success: true,
+          message: `${entity} record created successfully.`,
+          recordId: docRef.id,
+          entity,
+          instituteId,
+          user: req.session.adminUser,
+        });
+      }
+      return res.redirect(`/institutes/${instituteId}?success=${entity}+created`);
+    } catch (e) {
+      console.error('[AdminController] createInstituteData error:', e.message);
+      if (isJsonRequest(req)) {
+        return res.status(400).json({ success: false, error: e.message });
+      }
+      return res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
+  static async updateInstituteData(req, res) {
+    try {
+      const { instituteId, entity, recordId } = req.params;
+      const payload = { ...req.body, instituteId, id: recordId };
+
+      // Validate entity type
+      const validEntities = [
+        'students', 'batches', 'staff', 'attendance',
+        'feeStructures', 'feePayments', 'homeworks', 'tests',
+        'studyMaterials', 'lessonPlans',
+      ];
+      if (!validEntities.includes(entity)) {
+        return res.status(400).json({ success: false, error: 'Invalid entity type.' });
+      }
+
+      // Verify record exists (best-effort)
+      let db;
+      try {
+        if (hasDirectFirestoreAccess()) {
+          db = getFirestore();
+          const collectionRef = AdminController._instituteDbRef(db, instituteId, entity);
+          const docSnap = await collectionRef.doc(recordId).get();
+          if (!docSnap.exists) {
+            return res.status(404).json({ success: false, error: 'Record not found.' });
+          }
+        } else {
+          return res.status(404).json({ success: false, error: 'Record not found.' });
+        }
+      } catch {
+        return res.status(404).json({ success: false, error: 'Record not found.' });
+      }
+
+      db = db || getFirestore();
+      const collectionRef = AdminController._instituteDbRef(db, instituteId, entity);
+
+      if (!collectionRef) {
+        return res.status(400).json({ success: false, error: 'Unknown entity type.' });
+      }
+
+      // Prepare update payload with timestamp
+      const now = new Date().toISOString();
+      let cleanPayload = { ...req.body, updatedAt: now };
+
+      // Entity-specific validation and normalization based on excel-schema columns
+      const def = WORKSHEET_DEFS[entity];
+      if (def && def.columns) {
+        for (const col of def.columns) {
+          if (col.key === 'instituteId' || col.key === 'id') continue;
+          if (col.key in req.body) {
+            const val = req.body[col.key];
+            if (col.type === 'email') {
+              cleanPayload[col.key] = String(val).toLowerCase();
+            } else if (col.type === 'boolean') {
+              const low = String(val).toLowerCase();
+              if (low === 'true' || low === '1' || low === 'yes') {
+                cleanPayload[col.key] = true;
+              } else if (low === 'false' || low === '0' || low === 'no') {
+                cleanPayload[col.key] = false;
+              }
+            } else if (col.type === 'enum') {
+              const enumVals = col.enumValues || [];
+              const strVal = String(val).trim();
+              const match = enumVals.find((e) => e.toLowerCase() === strVal.toLowerCase());
+              if (match) {
+                cleanPayload[col.key] = match;
+              }
+            } else if (col.type === 'integer_positive' || col.type === 'integer_nonneg') {
+              const n = Number(val);
+              if (!isNaN(n)) {
+                cleanPayload[col.key] = col.type === 'integer_positive' ? Math.max(1, n) : Math.max(0, n);
+              }
+            } else if (col.type === 'number_nonneg' || col.type === 'number_pct') {
+              const n = Number(val);
+              if (!isNaN(n)) {
+                cleanPayload[col.key] = n;
+              }
+            } else {
+              cleanPayload[col.key] = val;
+            }
+          }
+        }
+      }
+
+      await collectionRef.doc(recordId).set(cleanPayload, { merge: true });
+
+      // Audit log
+      try {
+        await db.collection('audit_logs').add({
+          action: `INSTITUTE_${entity.toUpperCase()}_UPDATED`,
+          targetInstituteId: instituteId,
+          targetEntity: entity,
+          targetRecordId: recordId,
+          operator: req.session.adminUser?.uid || 'unknown',
+          createdAt: now,
+        }).catch(() => {});
+      } catch {
+        // Non-blocking
+      }
+
+      if (isJsonRequest(req)) {
+        return res.json({
+          success: true,
+          message: `${entity} record updated successfully.`,
+          entity,
+          instituteId,
+          recordId,
+          user: req.session.adminUser,
+        });
+      }
+      return res.redirect(`/institutes/${instituteId}?success=${entity}+updated`);
+    } catch (e) {
+      console.error('[AdminController] updateInstituteData error:', e.message);
+      if (isJsonRequest(req)) {
+        return res.status(400).json({ success: false, error: e.message });
+      }
+      return res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
+  static async deleteInstituteData(req, res) {
+    try {
+      const { instituteId, entity, recordId } = req.params;
+
+      // Validate entity type
+      const validEntities = [
+        'students', 'batches', 'staff', 'attendance',
+        'feeStructures', 'feePayments', 'homeworks', 'tests',
+        'studyMaterials', 'lessonPlans',
+      ];
+      if (!validEntities.includes(entity)) {
+        return res.status(400).json({ success: false, error: 'Invalid entity type.' });
+      }
+
+      // Verify record exists (best-effort)
+      let db;
+      try {
+        if (hasDirectFirestoreAccess()) {
+          db = getFirestore();
+          const collectionRef = AdminController._instituteDbRef(db, instituteId, entity);
+          const docSnap = await collectionRef.doc(recordId).get();
+          if (!docSnap.exists) {
+            return res.status(404).json({ success: false, error: 'Record not found.' });
+          }
+        } else {
+          return res.status(404).json({ success: false, error: 'Record not found.' });
+        }
+      } catch {
+        return res.status(404).json({ success: false, error: 'Record not found.' });
+      }
+
+      db = db || getFirestore();
+      const collectionRef = AdminController._instituteDbRef(db, instituteId, entity);
+
+      if (!collectionRef) {
+        return res.status(400).json({ success: false, error: 'Unknown entity type.' });
+      }
+
+      await collectionRef.doc(recordId).delete();
+
+      // Audit log
+      try {
+        await db.collection('audit_logs').add({
+          action: `INSTITUTE_${entity.toUpperCase()}_DELETED`,
+          targetInstituteId: instituteId,
+          targetEntity: entity,
+          targetRecordId: recordId,
+          operator: req.session.adminUser?.uid || 'unknown',
+          createdAt: new Date().toISOString(),
+        }).catch(() => {});
+      } catch {
+        // Non-blocking
+      }
+
+      if (isJsonRequest(req)) {
+        return res.json({
+          success: true,
+          message: `${entity} record deleted successfully.`,
+          entity,
+          instituteId,
+          recordId,
+          user: req.session.adminUser,
+        });
+      }
+      return res.redirect(`/institutes/${instituteId}?success=${entity}+deleted`);
+    } catch (e) {
+      console.error('[AdminController] deleteInstituteData error:', e.message);
+      if (isJsonRequest(req)) {
+        return res.status(400).json({ success: false, error: e.message });
+      }
       return res.status(400).json({ success: false, error: e.message });
     }
   }

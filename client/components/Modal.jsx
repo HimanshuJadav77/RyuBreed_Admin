@@ -26,7 +26,7 @@ export default function Modal({ isOpen, onClose, title, description, children })
       <div className="relative w-full max-w-lg bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl p-6 overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-150">
         <div className="flex items-start justify-between pb-4 border-b border-zinc-800/80 mb-4">
           <div>
-            <h3 className="text-base font-semibold text-zinc-100">{title}</h3>
+            <h3 className="text-base font-semibold text-zinc-100 tracking-tight">{title}</h3>
             {description && (
               <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{description}</p>
             )}

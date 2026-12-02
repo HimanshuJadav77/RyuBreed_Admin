@@ -115,6 +115,23 @@ export default function AnnouncementsView({
     return { live, pushEnabled, scheduled };
   }, [announcements]);
 
+  const instById = useMemo(() => {
+    const map = new Map();
+    for (const inst of institutes) {
+      const id = inst.instituteId || inst.id || inst._id;
+      if (id) map.set(String(id), inst);
+    }
+    return map;
+  }, [institutes]);
+
+  const planNameById = useMemo(() => {
+    const map = new Map();
+    for (const plan of plans) {
+      if (plan.id) map.set(String(plan.id).toLowerCase(), plan.name || plan.id);
+    }
+    return map;
+  }, [plans]);
+
   const openNew = () => {
     setEditing(null);
     setTitle('');
@@ -292,7 +309,7 @@ export default function AnnouncementsView({
       key: 'type',
       label: 'Type',
       sortable: true,
-      render: (a) => <span className="font-mono text-[11px] text-zinc-300">{a.type}</span>,
+      render: (a) => <span className="text-[11px] text-zinc-300 capitalize">{a.type}</span>,
     },
     {
       key: 'priority',
@@ -302,19 +319,45 @@ export default function AnnouncementsView({
     },
     {
       key: 'targetType',
-      label: 'Target Audience',
+      label: 'Audience',
       sortable: true,
-      render: (a) => (
-        <span className="font-mono text-[11px] text-zinc-400">
-          {a.targetType === 'selected'
-            ? `${(a.targetInstituteIds || []).length} institute(s)`
-            : a.targetType === 'plan'
-            ? `Plan(s): ${(a.targetPlanIds || []).join(', ')}`
-            : a.targetType === 'expiring_soon'
-            ? `Expiring ≤ ${a.expiringWithinDays || 7}d`
-            : TARGET_LABELS[a.targetType] || 'All institutes'}
-        </span>
-      ),
+      sortValue: (a) => TARGET_LABELS[a.targetType] || a.targetType || '',
+      render: (a) => {
+        if (a.targetType === 'selected') {
+          const ids = a.targetInstituteIds || [];
+          const names = ids.map((id) => instById.get(String(id))?.name).filter(Boolean);
+          return (
+            <div className="min-w-0 max-w-[16rem]">
+              <div className="text-zinc-200">
+                {ids.length} institute{ids.length === 1 ? '' : 's'}
+              </div>
+              {names.length > 0 && (
+                <div className="text-[11px] text-zinc-400 truncate">
+                  {names.slice(0, 2).join(', ')}
+                  {names.length > 2 ? ` +${names.length - 2} more` : ''}
+                </div>
+              )}
+            </div>
+          );
+        }
+        if (a.targetType === 'plan') {
+          const ids = a.targetPlanIds || [];
+          const labels = ids.map((id) => planNameById.get(String(id).toLowerCase()) || id);
+          return (
+            <div className="min-w-0 max-w-[16rem] text-[11px] text-zinc-300 truncate">
+              {labels.join(', ') || 'No plans selected'}
+            </div>
+          );
+        }
+        if (a.targetType === 'expiring_soon') {
+          return (
+            <span className="text-[11px] text-zinc-300">
+              Expiring within {a.expiringWithinDays || 7} days
+            </span>
+          );
+        }
+        return <span className="text-[11px] text-zinc-300">{TARGET_LABELS[a.targetType] || 'All institutes'}</span>;
+      },
     },
     {
       key: 'deliveryChannel',
@@ -427,7 +470,24 @@ export default function AnnouncementsView({
         columns={columns}
         rowKey={(a) => a.id}
         searchPlaceholder="Search announcements by title, message, target, or channel..."
-        searchFields={['title', 'message', 'type', 'targetType', 'deliveryChannel', 'priority']}
+        searchFields={[
+          'title',
+          'message',
+          'type',
+          'targetType',
+          'deliveryChannel',
+          'priority',
+          (a) =>
+            (a.targetInstituteIds || [])
+              .map((id) => instById.get(String(id))?.name)
+              .filter(Boolean)
+              .join(' '),
+          (a) =>
+            (a.targetPlanIds || [])
+              .map((id) => planNameById.get(String(id).toLowerCase()))
+              .filter(Boolean)
+              .join(' '),
+        ]}
         filters={[
           {
             id: 'annStatus',

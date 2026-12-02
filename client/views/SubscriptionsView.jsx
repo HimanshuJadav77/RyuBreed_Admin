@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import DataTable, { StatusBadge } from '../components/DataTable.jsx';
+import EntityCell, { CopyId } from '../components/EntityCell.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
 import { formatDate } from '../utils/format.js';
-import { Check, Copy, AlertTriangle } from 'lucide-react';
+import { Check, AlertTriangle } from 'lucide-react';
 
 export default function SubscriptionsView({
   subscriptions = [],
@@ -32,7 +33,6 @@ export default function SubscriptionsView({
   const [reconcileNote, setReconcileNote] = useState('');
   const [modalError, setModalError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const [copiedKey, setCopiedKey] = useState(null);
 
   const filteredSubs = useMemo(() => {
     return subscriptions.filter((sub) => {
@@ -47,12 +47,6 @@ export default function SubscriptionsView({
       return (p.status || '').toLowerCase() === paymentFilter;
     });
   }, [payments, paymentFilter]);
-
-  const handleCopy = (key) => {
-    navigator.clipboard.writeText(key);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
-  };
 
   const openSubDetails = (sub) => {
     setSelectedSub(sub);
@@ -158,24 +152,39 @@ export default function SubscriptionsView({
     return map;
   }, [institutes]);
 
+  const planNameById = useMemo(() => {
+    const map = new Map();
+    for (const plan of plans) {
+      if (plan.id) map.set(String(plan.id).toLowerCase(), plan.name || plan.id);
+    }
+    return map;
+  }, [plans]);
+
+  const planLabel = (tier) => {
+    if (!tier) return null;
+    const name = planNameById.get(String(tier).toLowerCase());
+    return { title: name || tier, id: name ? tier : null, mono: !name };
+  };
+
+  const instituteCell = (instituteId, extraIds = []) => {
+    const inst = instById.get(instituteId);
+    return (
+      <EntityCell
+        title={inst?.name || instituteId || '—'}
+        subtitle={[inst?.email, inst?.phone].filter(Boolean).join(' · ') || undefined}
+        id={instituteId}
+        ids={extraIds}
+      />
+    );
+  };
+
   const subColumns = [
     {
       key: 'id',
-      label: 'Institute & Contact',
+      label: 'Institute',
       sortable: true,
       sortValue: (s) => instById.get(s.instituteId)?.name || s.instituteId || s.id || '',
-      render: (sub) => {
-        const inst = instById.get(sub.instituteId);
-        return (
-          <div>
-            <div className="text-zinc-200 font-medium">{inst?.name || sub.instituteId || '—'}</div>
-            <div className="font-mono text-[10px] text-zinc-400">
-              {sub.instituteId || '—'} {inst?.email ? `• ${inst.email}` : ''}
-            </div>
-            <div className="font-mono text-[10px] text-zinc-500">Sub: {sub.id || sub._id}</div>
-          </div>
-        );
-      },
+      render: (sub) => instituteCell(sub.instituteId, [sub.id || sub._id]),
     },
     {
       key: 'status',
@@ -210,15 +219,17 @@ export default function SubscriptionsView({
     },
     {
       key: 'planId',
-      label: 'Plan & Amount',
+      label: 'Plan & amount',
       sortable: true,
       render: (sub) => {
         const matchedPlan = plans.find((p) => p.id === (sub.planId || sub.planTier));
-        const name = sub.planSnapshot?.name || sub.planName || matchedPlan?.name || sub.planId || sub.planTier || '—';
+        const tier = sub.planId || sub.planTier || '';
+        const label = planLabel(tier);
+        const name = sub.planSnapshot?.name || sub.planName || matchedPlan?.name || label?.title;
         return (
           <div>
-            <div className="text-zinc-200 font-medium">{name}</div>
-            <div className="font-mono text-[10px] text-zinc-500">ID: {sub.planId || sub.planTier || '—'}</div>
+            <div className="text-zinc-200 font-medium">{name || '—'}</div>
+            {tier && <div className="font-mono text-[10px] text-zinc-500">{tier}</div>}
             {sub.amount != null && (
               <div className="font-mono text-[10px] text-zinc-400">
                 {sub.currencySymbol || matchedPlan?.currencySymbol || '₹'}{sub.amount} {sub.currency || 'INR'}
@@ -230,23 +241,10 @@ export default function SubscriptionsView({
     },
     {
       key: 'licenseKey',
-      label: 'License Key',
+      label: 'License key',
       render: (sub) =>
         sub.licenseKey ? (
-          <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
-            <span>{sub.licenseKey}</span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleCopy(sub.licenseKey);
-              }}
-              className="text-zinc-500 hover:text-zinc-300"
-              title="Copy license key"
-            >
-              {copiedKey === sub.licenseKey ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
-            </button>
-          </div>
+          <CopyId value={sub.licenseKey} className="text-[11px] text-zinc-400" />
         ) : (
           <span className="text-zinc-600">—</span>
         ),
@@ -283,14 +281,22 @@ export default function SubscriptionsView({
 
   const paymentColumns = [
     {
+      key: 'instituteId',
+      label: 'Institute',
+      sortable: true,
+      sortValue: (p) => instById.get(p.instituteId)?.name || p.instituteId || '',
+      render: (p) => instituteCell(p.instituteId),
+    },
+    {
       key: 'orderId',
-      label: 'Order / Payment ID',
+      label: 'Order',
       sortable: true,
       render: (p) => (
-        <div className="font-mono text-[11px]">
-          <div className="text-zinc-200">{p.orderId || '—'}</div>
-          <div className="text-zinc-500 text-[10px]">Pay: {p.paymentId || 'Pending'}</div>
-        </div>
+        <EntityCell
+          title={p.orderId || 'Pending order'}
+          subtitle={p.paymentId || undefined}
+          titleMono
+        />
       ),
     },
     {
@@ -298,12 +304,6 @@ export default function SubscriptionsView({
       label: 'Status',
       sortable: true,
       render: (p) => getStatusBadge(p.status),
-    },
-    {
-      key: 'instituteId',
-      label: 'Institute',
-      sortable: true,
-      render: (p) => <span className="font-mono text-[11px] text-zinc-300">{p.instituteId || '—'}</span>,
     },
     {
       key: 'amount',
@@ -349,9 +349,10 @@ export default function SubscriptionsView({
   const trialColumns = [
     {
       key: 'instituteId',
-      label: 'Institute ID',
+      label: 'Institute',
       sortable: true,
-      render: (t) => <span className="font-mono text-zinc-200">{t.instituteId || t.id || t._id}</span>,
+      sortValue: (t) => instById.get(t.instituteId)?.name || t.instituteId || '',
+      render: (t) => instituteCell(t.instituteId),
     },
     {
       key: 'status',
@@ -361,14 +362,24 @@ export default function SubscriptionsView({
     },
     {
       key: 'planId',
-      label: 'Trial Plan',
+      label: 'Plan',
       sortable: true,
-      render: (t) => <span className="font-mono text-zinc-300">{t.planId || '—'}</span>,
+      render: (t) => {
+        const tier = t.planId || t.planTier || '';
+        if (!tier) return <span className="text-zinc-600">—</span>;
+        const label = planLabel(tier);
+        return <EntityCell title={label.title} id={label.id} titleMono={label.mono} />;
+      },
     },
     {
       key: 'licenseKey',
-      label: 'License Key',
-      render: (t) => <span className="font-mono text-[11px] text-zinc-400">{t.licenseKey || '—'}</span>,
+      label: 'License key',
+      render: (t) =>
+        t.licenseKey ? (
+          <CopyId value={t.licenseKey} className="text-[11px] text-zinc-400" />
+        ) : (
+          <span className="text-zinc-600">—</span>
+        ),
     },
     {
       key: 'trialStartedAt',
@@ -386,7 +397,7 @@ export default function SubscriptionsView({
 
   return (
     <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Subscriptions</h1>
           <p className="text-xs text-zinc-400 mt-1">
@@ -435,8 +446,17 @@ export default function SubscriptionsView({
           rows={filteredSubs}
           columns={subColumns}
           rowKey={(s) => s.id || s._id}
-          searchPlaceholder="Search by subscription ID, institute ID, or license key..."
-          searchFields={['id', '_id', 'instituteId', 'planId', 'licenseKey']}
+          searchPlaceholder="Search by institute, plan, or license key..."
+          searchFields={[
+            'id',
+            '_id',
+            'instituteId',
+            'planId',
+            'licenseKey',
+            (s) => instById.get(s.instituteId)?.name,
+            (s) => instById.get(s.instituteId)?.email,
+            (s) => planNameById.get(String(s.planId || s.planTier || '').toLowerCase()),
+          ]}
           filters={[
             {
               id: 'subStatus',
@@ -465,8 +485,15 @@ export default function SubscriptionsView({
           rows={filteredPayments}
           columns={paymentColumns}
           rowKey={(p) => p.id || p.orderId}
-          searchPlaceholder="Search by Razorpay order ID, payment ID, or institute..."
-          searchFields={['orderId', 'paymentId', 'instituteId', 'planId']}
+          searchPlaceholder="Search by institute, order, or payment ID..."
+          searchFields={[
+            'orderId',
+            'paymentId',
+            'instituteId',
+            'planId',
+            (p) => instById.get(p.instituteId)?.name,
+            (p) => instById.get(p.instituteId)?.email,
+          ]}
           filters={[
             {
               id: 'payStatus',
@@ -493,8 +520,16 @@ export default function SubscriptionsView({
           rows={trials}
           columns={trialColumns}
           rowKey={(t) => t.id || t._id || t.instituteId}
-          searchPlaceholder="Search trials by institute ID or license key..."
-          searchFields={['instituteId', 'id', '_id', 'licenseKey']}
+          searchPlaceholder="Search by institute or license key..."
+          searchFields={[
+            'instituteId',
+            'id',
+            '_id',
+            'licenseKey',
+            (t) => instById.get(t.instituteId)?.name,
+            (t) => instById.get(t.instituteId)?.email,
+            (t) => planNameById.get(String(t.planId || t.planTier || '').toLowerCase()),
+          ]}
           loading={loading}
           emptyMessage="No trial records found."
         />
@@ -505,7 +540,9 @@ export default function SubscriptionsView({
         isOpen={Boolean(selectedSub)}
         onClose={closeAll}
         title={selectedSub ? `Subscription — ${selectedSub.id || selectedSub._id}` : 'Subscription details'}
-        subtitle={selectedSub ? `Institute: ${selectedSub.instituteId || '—'} • Status: ${(selectedSub.status || 'unknown').toUpperCase()}` : ''}
+        subtitle={selectedSub
+          ? `Institute: ${instById.get(selectedSub.instituteId)?.name || selectedSub.instituteId || '—'} · Status: ${(selectedSub.status || 'unknown').toUpperCase()}`
+          : ''}
         footer={
           <button type="button" onClick={closeAll} className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-200">
             Close
@@ -558,7 +595,10 @@ export default function SubscriptionsView({
                       <div className="font-semibold text-zinc-200">History ({instSubs.length} subscriptions, {instTrials.length} trials)</div>
                       {instSubs.slice(0, 4).map((s) => (
                         <div key={s.id || s._id} className="font-mono text-zinc-400">
-                          {s.planId || s.planTier} • {s.status} • {formatDate(s.endAt || s.validUntil)}
+                          {planNameById.get(String(s.planId || s.planTier || '').toLowerCase()) ||
+                            s.planId ||
+                            s.planTier}{' '}
+                          • {s.status} • {formatDate(s.endAt || s.validUntil)}
                         </div>
                       ))}
                     </div>
@@ -721,7 +761,9 @@ export default function SubscriptionsView({
         isOpen={Boolean(selectedPayment)}
         onClose={closeAll}
         title={selectedPayment ? `Payment — ${selectedPayment.orderId || selectedPayment.paymentId}` : 'Payment details'}
-        subtitle={selectedPayment ? `Institute: ${selectedPayment.instituteId || '—'}` : ''}
+        subtitle={selectedPayment
+          ? `Institute: ${instById.get(selectedPayment.instituteId)?.name || selectedPayment.instituteId || '—'}`
+          : ''}
         footer={
           <button type="button" onClick={closeAll} className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-200">
             Close

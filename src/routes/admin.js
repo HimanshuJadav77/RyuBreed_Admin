@@ -106,6 +106,13 @@ router.post('/data-transfer/export', requirePermission(PERMISSIONS.EXPORT_DATA),
 router.get('/data-transfer/export/:jobId/status', requirePermission(PERMISSIONS.EXPORT_DATA), DataTransferController.getExportStatus);
 router.get('/data-transfer/export/:jobId/download', requirePermission(PERMISSIONS.EXPORT_DATA), DataTransferController.downloadExport);
 
+// Institute Data Single-Record CRUD (Phase B)
+router.get('/institutes/:instituteId/data/:entity', requirePermission(PERMISSIONS.VIEW_INSTITUTES), AdminController.getInstituteData);
+router.get('/institutes/:instituteId/data/:entity/:recordId', requirePermission(PERMISSIONS.VIEW_INSTITUTES), AdminController.getInstituteRecord);
+router.post('/institutes/:instituteId/data/:entity', requirePermission(PERMISSIONS.MANAGE_INSTITUTES), AdminController.createInstituteData);
+router.put('/institutes/:instituteId/data/:entity/:recordId', requirePermission(PERMISSIONS.MANAGE_INSTITUTES), AdminController.updateInstituteData);
+router.delete('/institutes/:instituteId/data/:entity/:recordId', requirePermission(PERMISSIONS.MANAGE_INSTITUTES), AdminController.deleteInstituteData);
+
 // Operations, Monitoring, Support, Backups & Jobs (Phase 9)
 router.get('/monitoring', requirePermission(PERMISSIONS.VIEW_DASHBOARD), OperationsController.getMonitoring);
 router.get('/support', serveReactOrApi(OperationsController.getSupportInstitute, PERMISSIONS.VIEW_SUPPORT));

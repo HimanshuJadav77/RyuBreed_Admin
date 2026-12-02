@@ -73,7 +73,7 @@ export default function AppConfigView({
 
   return (
     <div className="space-y-5 max-w-4xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">App configuration</h1>
           <p className="text-xs text-zinc-400 mt-1">

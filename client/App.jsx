@@ -299,7 +299,11 @@ export default function App() {
           setOperationalJobs(jJson.jobs || []);
         }
       } else if (tab === 'audit') {
-        const res = await fetch('/api/audit', { headers: { Accept: 'application/json' } });
+        const [res, instRes, adminsRes] = await Promise.all([
+          fetch('/api/audit', { headers: { Accept: 'application/json' } }),
+          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
+          fetch('/api/admins', { headers: { Accept: 'application/json' } }),
+        ]);
         if (res.status === 401) {
           await checkSession();
           return;
@@ -312,6 +316,15 @@ export default function App() {
         if (res.ok) {
           const json = await res.json();
           setAuditLogs(json.logs || []);
+        }
+        // Optional lookups: name resolution for institute/actor columns.
+        if (instRes.ok) {
+          const iJson = await instRes.json().catch(() => ({}));
+          if (Array.isArray(iJson.institutes)) setInstitutes(iJson.institutes);
+        }
+        if (adminsRes.ok) {
+          const aJson = await adminsRes.json().catch(() => ({}));
+          if (Array.isArray(aJson.admins)) setAdmins(aJson.admins);
         }
       } else if (tab === 'admins') {
         const res = await fetch('/api/admins', { headers: { Accept: 'application/json' } });
@@ -606,6 +619,8 @@ export default function App() {
           {currentTab === 'audit' && (
             <AuditView
               logs={auditLogs}
+              institutes={institutes}
+              admins={admins}
               loading={tabLoading}
               error={tabError}
             />

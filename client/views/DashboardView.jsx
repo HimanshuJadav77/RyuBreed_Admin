@@ -20,7 +20,7 @@ export default function DashboardView({ data, monitoring = null, onNavigate, onR
   return (
     <div className="space-y-6 max-w-7xl">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-800/80">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Overview</h1>
           <p className="text-xs text-zinc-400 mt-1">

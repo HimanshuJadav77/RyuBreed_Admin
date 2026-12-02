@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { RefreshCw, RotateCcw, Trash2, ShieldAlert } from 'lucide-react';
-import DataTable from '../components/DataTable.jsx';
+import DataTable, { StatusBadge } from '../components/DataTable.jsx';
+import EntityCell from '../components/EntityCell.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
+
+const humanize = (value) =>
+  String(value || '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
 
 export default function SupportView({
   user,
@@ -14,6 +20,15 @@ export default function SupportView({
   const superAdmin = isSuperAdmin(user);
   const canWriteNote = hasPermission(user, PERMISSIONS.MANAGE_SUPPORT_NOTES);
   const canBackup = hasPermission(user, PERMISSIONS.MANAGE_BACKUPS);
+
+  const instById = useMemo(() => {
+    const map = new Map();
+    for (const inst of institutes) {
+      const id = inst.instituteId || inst.id || inst._id;
+      if (id) map.set(String(id), inst);
+    }
+    return map;
+  }, [institutes]);
 
   const [selectedInstId, setSelectedInstId] = useState('');
   const [summary, setSummary] = useState(null);
@@ -157,18 +172,41 @@ export default function SupportView({
   };
 
   const backupColumns = [
-    { key: 'id', label: 'Operation ID' },
-    { key: 'operation', label: 'Type' },
-    { key: 'status', label: 'Status' },
-    { key: 'verified', label: 'Verified', render: (b) => (b.verified ? 'Yes' : 'No') },
+    {
+      key: 'operation',
+      label: 'Operation',
+      sortable: true,
+      render: (b) => <EntityCell title={humanize(b.operation) || 'Backup'} id={b.id} />,
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      render: (b) => <StatusBadge status={b.status}>{b.status}</StatusBadge>,
+    },
+    {
+      key: 'verified',
+      label: 'Verified',
+      render: (b) => (
+        <span className={b.verified ? 'text-emerald-400' : 'text-zinc-500'}>
+          {b.verified ? 'Yes' : 'No'}
+        </span>
+      ),
+    },
     {
       key: 'timestamp',
       label: 'Timestamp',
-      render: (b) => (b.timestamp ? new Date(b.timestamp).toLocaleString('en-IN') : '—'),
+      sortable: true,
+      render: (b) => (
+        <span className="text-[11px] text-zinc-400">
+          {b.timestamp ? new Date(b.timestamp).toLocaleString('en-IN') : '—'}
+        </span>
+      ),
     },
     {
       key: 'action',
-      label: 'Action',
+      label: '',
+      align: 'right',
       render: (b) =>
         superAdmin && b.operation === 'backup' && b.verified ? (
           <button
@@ -189,10 +227,37 @@ export default function SupportView({
   ];
 
   const jobColumns = [
-    { key: 'jobId', label: 'Job ID' },
-    { key: 'operation', label: 'Operation' },
-    { key: 'scope', label: 'Scope' },
-    { key: 'status', label: 'Status', render: (j) => (j.stale ? `${j.status} (stale)` : j.status) },
+    {
+      key: 'jobId',
+      label: 'Job',
+      sortable: true,
+      render: (j) => <EntityCell title={humanize(j.operation) || 'Job'} id={j.jobId} />,
+    },
+    {
+      key: 'scope',
+      label: 'Scope',
+      sortable: true,
+      render: (j) => {
+        const scope = j.scope || '';
+        if (!scope) return <span className="text-zinc-600">—</span>;
+        const inst = instById.get(String(scope));
+        return inst ? (
+          <EntityCell title={inst.name} subtitle={inst.email || undefined} id={scope} />
+        ) : (
+          <span className="font-mono text-[11px] text-zinc-400">{humanize(scope) || scope}</span>
+        );
+      },
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      render: (j) => (
+        <StatusBadge status={j.stale ? 'stale' : j.status}>
+          {j.stale ? `${j.status} (stale)` : j.status}
+        </StatusBadge>
+      ),
+    },
     {
       key: 'progress',
       label: 'Progress',
@@ -218,9 +283,9 @@ export default function SupportView({
 
   return (
     <div className="space-y-6 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-800/80">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Support & operations</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Support & operations</h1>
           <p className="text-xs text-zinc-400 mt-1">
             Institute lookup, backups, support notes, and background jobs.
           </p>
@@ -372,7 +437,7 @@ export default function SupportView({
           columns={jobColumns}
           rowKey={(j) => j.jobId}
           searchPlaceholder="Search operational jobs..."
-          searchFields={['jobId', 'operation', 'scope', 'status']}
+          searchFields={['jobId', 'operation', 'scope', 'status', (j) => instById.get(String(j.scope || ''))?.name]}
           emptyMessage="No active or recent operational jobs."
           pageSize={8}
         />

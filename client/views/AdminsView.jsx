@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import Modal from '../components/Modal.jsx';
+import { CopyId } from '../components/EntityCell.jsx';
 import { Plus, Edit3, ShieldOff } from 'lucide-react';
 import { formatRoleLabel } from '../utils/rbac.js';
 
 const ROLES = [
-  { value: 'super_admin', label: 'Super Admin (Full system & admin management)' },
-  { value: 'admin', label: 'Admin (Operational institute, plan & subscription control)' },
-  { value: 'support', label: 'Support (Trial grants & subscription extensions only)' },
-  { value: 'read_only', label: 'Read Only (View-only access across modules)' },
+  { value: 'super_admin', label: 'Super Admin — full access' },
+  { value: 'admin', label: 'Admin — institutes, plans, billing' },
+  { value: 'support', label: 'Support — trials & extensions' },
+  { value: 'read_only', label: 'Read only — view access' },
 ];
 
 export default function AdminsView({
@@ -99,7 +100,7 @@ export default function AdminsView({
 
   return (
     <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Admins</h1>
           <p className="text-xs text-zinc-400 mt-1">
@@ -127,16 +128,16 @@ export default function AdminsView({
         </div>
       )}
 
-      <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 overflow-hidden">
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
-                <th className="py-2.5 px-4 font-medium">Administrator</th>
-                <th className="py-2.5 px-4 font-medium">UID</th>
-                <th className="py-2.5 px-4 font-medium">Role</th>
-                <th className="py-2.5 px-4 font-medium">Status</th>
-                <th className="py-2.5 px-4 font-medium text-right">Actions</th>
+              <tr className="border-b border-zinc-800 bg-zinc-950/80 text-zinc-500">
+                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider">Administrator</th>
+                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider">UID</th>
+                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider">Role</th>
+                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider">Status</th>
+                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/70">
@@ -156,8 +157,8 @@ export default function AdminsView({
                 admins.map((adm) => {
                   const isSelf = currentUser?.uid && adm.uid === currentUser.uid;
                   return (
-                    <tr key={adm.uid} className="hover:bg-zinc-900/60">
-                      <td className="py-2.5 px-4">
+                    <tr key={adm.uid} className="hover:bg-zinc-800/40 transition-colors">
+                      <td className="py-2 px-3.5 align-middle">
                         <div className="font-medium text-zinc-200">
                           {adm.name || adm.email || 'Unnamed Admin'}
                           {isSelf && (
@@ -166,13 +167,15 @@ export default function AdminsView({
                         </div>
                         {adm.email && <div className="text-[11px] text-zinc-400">{adm.email}</div>}
                       </td>
-                      <td className="py-2.5 px-4 font-mono text-[11px] text-zinc-400">{adm.uid}</td>
-                      <td className="py-2.5 px-4">
+                      <td className="py-2 px-3.5 align-middle">
+                        <CopyId value={adm.uid} />
+                      </td>
+                      <td className="py-2 px-3.5 align-middle">
                         <span className="inline-flex px-2 py-0.5 rounded text-[11px] font-medium bg-zinc-800 text-zinc-200 border border-zinc-700">
                           {formatRoleLabel(adm.role)}
                         </span>
                       </td>
-                      <td className="py-2.5 px-4">
+                      <td className="py-2 px-3.5 align-middle">
                         {adm.active ? (
                           <span className="inline-flex px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-950/60 text-emerald-400 border border-emerald-800/40">
                             Active
@@ -183,7 +186,7 @@ export default function AdminsView({
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 px-4 text-right space-x-2">
+                      <td className="py-2 px-3.5 align-middle text-right space-x-2">
                         <button
                           type="button"
                           disabled={isSelf}
