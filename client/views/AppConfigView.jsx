@@ -77,7 +77,7 @@ export default function AppConfigView({
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">App configuration</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Validated public client settings, version thresholds, maintenance mode, and support details.
+            Client versions, maintenance mode, and support contact details.
           </p>
         </div>
         {onRefresh && (
@@ -114,9 +114,10 @@ export default function AppConfigView({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border border-zinc-800 bg-zinc-900/40 p-5 text-xs">
+        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Versions & limits</div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Minimum Supported Version *</label>
+            <label className="block font-medium text-zinc-300 mb-1">Minimum supported version *</label>
             <input
               type="text"
               disabled={!canEdit}
@@ -127,7 +128,7 @@ export default function AppConfigView({
             />
           </div>
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Latest Recommended Version *</label>
+            <label className="block font-medium text-zinc-300 mb-1">Latest recommended version *</label>
             <input
               type="text"
               disabled={!canEdit}
@@ -138,7 +139,7 @@ export default function AppConfigView({
             />
           </div>
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Default Daily Backup Limit (0–100)</label>
+            <label className="block font-medium text-zinc-300 mb-1">Daily backup limit (0–100)</label>
             <input
               type="number"
               min="0"
@@ -151,9 +152,10 @@ export default function AppConfigView({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-zinc-800">
+        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 pt-3 border-t border-zinc-800">Support contact</div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Support Email</label>
+            <label className="block font-medium text-zinc-300 mb-1">Support email</label>
             <input
               type="email"
               disabled={!canEdit}
@@ -164,7 +166,7 @@ export default function AppConfigView({
             />
           </div>
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Support Phone</label>
+            <label className="block font-medium text-zinc-300 mb-1">Support phone</label>
             <input
               type="text"
               disabled={!canEdit}
@@ -175,7 +177,7 @@ export default function AppConfigView({
             />
           </div>
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Help Center URL</label>
+            <label className="block font-medium text-zinc-300 mb-1">Help center URL</label>
             <input
               type="url"
               disabled={!canEdit}
@@ -188,11 +190,12 @@ export default function AppConfigView({
         </div>
 
         <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2.5">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Maintenance</div>
           <label className="flex items-center justify-between gap-3 cursor-pointer">
             <div>
-              <div className="font-medium text-zinc-200">Maintenance Mode</div>
+              <div className="font-medium text-zinc-200">Maintenance mode</div>
               <div className="text-[11px] text-zinc-400">
-                Essential routes ({(config.essentialMaintenanceRoutes || ['/profile', '/subscription', '/settings']).join(', ')}) remain accessible during maintenance.
+                Essential routes stay accessible: {(config.essentialMaintenanceRoutes || ['/profile', '/subscription', '/settings']).join(', ')}.
               </div>
             </div>
             <input
@@ -203,7 +206,7 @@ export default function AppConfigView({
             />
           </label>
           <div>
-            <label className="block text-[11px] text-zinc-400 mb-1">Maintenance Notice Message</label>
+            <label className="block text-[11px] text-zinc-400 mb-1">Maintenance message</label>
             <input
               type="text"
               disabled={!canEdit}
@@ -223,7 +226,7 @@ export default function AppConfigView({
               disabled={submitting}
               className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
             >
-              {submitting ? 'Saving...' : 'Save Configuration'}
+              {submitting ? 'Saving...' : 'Save changes'}
             </button>
           </div>
         )}

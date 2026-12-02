@@ -220,9 +220,9 @@ export default function SupportView({
     <div className="space-y-6 max-w-7xl">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Support, Backups & Operations</h1>
+          <h1 className="text-xl font-semibold text-zinc-100">Support & operations</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Institute lookup, verified backup/restore quotas, isolated support notes, and job management.
+            Institute lookup, backups, support notes, and background jobs.
           </p>
         </div>
         <select
@@ -233,7 +233,7 @@ export default function SupportView({
           }}
           className="px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 min-w-64"
         >
-          <option value="">-- Select institute to inspect --</option>
+          <option value="">Select an institute</option>
           {institutes.map((inst) => (
             <option key={inst.instituteId || inst.id} value={inst.instituteId || inst.id}>
               {inst.name} ({inst.instituteId || inst.id})
@@ -253,20 +253,20 @@ export default function SupportView({
         </div>
       )}
 
-      {loading && <div className="text-xs text-zinc-400">Loading institute operational summary...</div>}
+      {loading && <div className="text-xs text-zinc-400">Loading summary...</div>}
 
       {summary && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-900/50 space-y-1">
-              <div className="text-zinc-400">Institute Status</div>
+              <div className="text-zinc-400">Institute</div>
               <div className="text-sm font-semibold text-zinc-100">{summary.institute.name}</div>
               <div className="text-zinc-400 font-mono">
                 Plan: {summary.institute.planTier || 'free'} | Status: {summary.institute.status || 'active'}
               </div>
             </div>
             <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-900/50 space-y-1">
-              <div className="text-zinc-400">Daily Backup / Restore Quota</div>
+              <div className="text-zinc-400">Daily backup / restore quota</div>
               <div className="text-sm font-semibold text-zinc-100">
                 {summary.backupOverview.quota.used} / {summary.backupOverview.quota.limit} used today
               </div>
@@ -279,8 +279,7 @@ export default function SupportView({
             </div>
             <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-900/50 flex items-center justify-between">
               <div>
-                <div className="text-zinc-400">Backup Operations</div>
-                <div className="text-xs text-zinc-500 mt-0.5">Enforces daily quota server-side</div>
+                <div className="text-zinc-400">Backup operations</div>
               </div>
               {canBackup && (
                 <button
@@ -288,14 +287,14 @@ export default function SupportView({
                   onClick={handleTriggerBackup}
                   className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
                 >
-                  Run Snapshot
+                  Run backup
                 </button>
               )}
             </div>
           </div>
 
           <div className="space-y-2">
-            <h2 className="text-sm font-semibold text-zinc-200">Backup & Restore History</h2>
+            <h2 className="text-sm font-semibold text-zinc-200">Backup history</h2>
             <DataTable
               rows={summary.backupOverview.history}
               columns={backupColumns}
@@ -309,7 +308,7 @@ export default function SupportView({
 
           {/* Support Notes */}
           <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-900/50 space-y-3">
-            <h2 className="text-sm font-semibold text-zinc-200">Support Notes (Isolated from Billing)</h2>
+            <h2 className="text-sm font-semibold text-zinc-200">Support notes</h2>
             {canWriteNote && (
               <form onSubmit={handleAddNote} className="flex gap-2">
                 <input
@@ -323,7 +322,7 @@ export default function SupportView({
                   type="submit"
                   className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-100 font-medium"
                 >
-                  Save Note
+                  Save note
                 </button>
               </form>
             )}
@@ -348,7 +347,7 @@ export default function SupportView({
       {/* Operational Jobs */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-200">Operational Jobs</h2>
+          <h2 className="text-sm font-semibold text-zinc-200">Jobs</h2>
           <div className="flex items-center gap-2">
             {onRefreshJobs && (
               <button
@@ -364,7 +363,7 @@ export default function SupportView({
               onClick={handleCleanupJobs}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200"
             >
-              <Trash2 size={12} /> Cleanup Expired
+              <Trash2 size={12} /> Clean up
             </button>
           </div>
         </div>
@@ -382,18 +381,18 @@ export default function SupportView({
       <DetailsDialog
         isOpen={Boolean(restoreDialog)}
         onClose={() => setRestoreDialog(null)}
-        title="Confirm Destructive Restore"
-        subtitle={`Institute ${selectedInstId} — Snapshot ${restoreDialog?.id || ''}`}
+        title="Confirm restore"
+        subtitle={`Institute ${selectedInstId} · Snapshot ${restoreDialog?.id || ''}`}
       >
         <div className="space-y-4 text-xs">
           <div className="p-3 rounded border border-amber-800/60 bg-amber-950/30 text-amber-200 flex items-start gap-2">
             <ShieldAlert size={16} className="shrink-0 mt-0.5" />
             <span>
-              Restoring from snapshot {restoreDialog?.id} consumes 1 daily backup/restore quota slot and cannot be undone automatically.
+              Restoring snapshot {restoreDialog?.id} uses one daily quota slot and cannot be undone.
             </span>
           </div>
           <div>
-            <label className="block text-zinc-300 mb-1">Reason for Restore (Required)</label>
+            <label className="block text-zinc-300 mb-1">Reason (required)</label>
             <input
               type="text"
               value={restoreReason}
@@ -408,7 +407,7 @@ export default function SupportView({
               checked={restoreConfirm}
               onChange={(e) => setRestoreConfirm(e.target.checked)}
             />
-            I confirm this destructive restore operation.
+            I understand this overwrites current data.
           </label>
           <div className="flex justify-end gap-2">
             <button
@@ -424,7 +423,7 @@ export default function SupportView({
               onClick={handleConfirmRestore}
               className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-medium"
             >
-              Execute Restore
+              Execute restore
             </button>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import DataTable from '../components/DataTable.jsx';
+import DataTable, { StatusBadge } from '../components/DataTable.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { isSuperAdmin } from '../utils/rbac.js';
 import { Check, AlertTriangle, Plus, Copy, Edit3, Eye, Archive, Power, Lock } from 'lucide-react';
@@ -315,8 +315,20 @@ export default function PlansView({
       ),
     },
     {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      sortValue: (p) => (p.archived ? 'archived' : p.isActive !== false ? 'active' : 'inactive'),
+      render: (plan) => (
+        <StatusBadge status={plan.archived ? 'archived' : plan.isActive !== false ? 'active' : 'inactive'}>
+          {plan.archived ? 'Archived' : plan.isActive !== false ? 'Active' : 'Inactive'}
+        </StatusBadge>
+      ),
+    },
+    {
       key: 'price',
       label: 'Pricing',
+      align: 'right',
       sortable: true,
       render: (plan) => {
         const sym = plan.currencySymbol || '₹';
@@ -344,25 +356,6 @@ export default function PlansView({
           </span>
         );
       },
-    },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      sortValue: (p) => (p.archived ? 'archived' : p.isActive !== false ? 'active' : 'inactive'),
-      render: (plan) => (
-        <span
-          className={`inline-flex px-2 py-0.5 rounded text-[11px] font-medium border ${
-            plan.archived
-              ? 'bg-zinc-800 text-zinc-400 border-zinc-700'
-              : plan.isActive !== false
-                ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40'
-                : 'bg-amber-950/60 text-amber-400 border-amber-800/40'
-          }`}
-        >
-          {plan.archived ? 'Archived' : plan.isActive !== false ? 'Active' : 'Inactive'}
-        </span>
-      ),
     },
     {
       key: 'actions',
@@ -444,9 +437,9 @@ export default function PlansView({
     <div className="space-y-5 max-w-7xl">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Pricing & plans</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Plans</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Dynamic subscription catalog, quotas, and screen/feature access matrices. One-time 7-day trial only; no free plan.
+            Subscription catalog, quotas, and feature access. One-time 7-day trial; no free plan.
           </p>
         </div>
         {canManagePlans && (
@@ -456,7 +449,7 @@ export default function PlansView({
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white"
           >
             <Plus size={14} />
-            <span>Create Plan</span>
+            <span>Create plan</span>
           </button>
         )}
       </div>
@@ -512,8 +505,8 @@ export default function PlansView({
       <DetailsDialog
         isOpen={modalMode === 'create' || modalMode === 'edit'}
         onClose={closeModal}
-        title={modalMode === 'create' ? 'Create Dynamic Plan' : `Edit Plan — ${selectedPlan?.name || ''}`}
-        subtitle="Configure pricing, billing interval, capacity quotas, and screen/feature permissions."
+        title={modalMode === 'create' ? 'Create plan' : `Edit plan — ${selectedPlan?.name || ''}`}
+        subtitle="Pricing, quotas, and access permissions."
         footer={
           <>
             <button
@@ -529,7 +522,7 @@ export default function PlansView({
               disabled={submitting}
               className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
             >
-              {submitting ? 'Saving...' : modalMode === 'create' ? 'Create Plan' : 'Save Plan Version'}
+              {submitting ? 'Saving...' : modalMode === 'create' ? 'Create plan' : 'Save plan'}
             </button>
           </>
         }
@@ -685,13 +678,13 @@ export default function PlansView({
                 checked={form.isTrialDefault}
                 onChange={(e) => setForm({ ...form, isTrialDefault: e.target.checked })}
               />
-              <span>Default 7-Day Trial Tier</span>
+              <span>Default trial plan</span>
             </label>
           </div>
 
           {/* Capacity Quotas */}
           <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2.5">
-            <div className="font-semibold text-zinc-200">Capacity Quotas</div>
+            <div className="font-semibold text-zinc-200">Quotas</div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
                 { key: 'maxStudents', unlimKey: 'unlimitedStudents', label: 'Max Students' },
@@ -724,9 +717,9 @@ export default function PlansView({
             </div>
           </div>
 
-          {/* Screen Permissions (Separated from Feature Categories) */}
+          {/* Screen Permissions */}
           <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2">
-            <div className="font-semibold text-zinc-200">Screen Permissions (11 Screens)</div>
+            <div className="font-semibold text-zinc-200">Screen permissions</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {SCREEN_KEYS.map((s) => {
                 const mode = form.screenPermissions[s.key] || 'full';
@@ -771,7 +764,7 @@ export default function PlansView({
 
           {/* Feature Permissions Grouped by Category */}
           <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-3">
-            <div className="font-semibold text-zinc-200">Feature Permissions by Category (12 Features)</div>
+            <div className="font-semibold text-zinc-200">Feature permissions</div>
             {FEATURE_GROUPS.map((group) => (
               <div key={group.category} className="space-y-1.5">
                 <div className="text-[11px] font-medium text-zinc-400">{group.category}</div>
@@ -820,7 +813,7 @@ export default function PlansView({
           </div>
 
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Display Feature Bullets (one per line)</label>
+            <label className="block font-medium text-zinc-300 mb-1">Feature highlights (one per line)</label>
             <textarea
               rows={3}
               value={form.featuresText}
@@ -829,9 +822,9 @@ export default function PlansView({
             />
           </div>
 
-          {/* Plan Summary & Confirmation */}
+          {/* Plan summary */}
           <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-900/60 space-y-2">
-            <div className="font-semibold text-zinc-200">Effective Entitlement Summary</div>
+            <div className="font-semibold text-zinc-200">Summary</div>
             <div className="text-[11px] text-zinc-400">
               {form.currencySymbol}{form.price}/{form.durationDays}d •{' '}
               {enabledScreenCount}/{SCREEN_KEYS.length} screens accessible •{' '}
@@ -848,7 +841,7 @@ export default function PlansView({
                   onChange={(e) => setConfirmSaveImpact(e.target.checked)}
                 />
                 <span>
-                  I understand this creates plan v{(selectedPlan?.version || 1) + 1} for new purchases while preserving existing subscribers&apos; snapshots.
+                  Creates plan v{(selectedPlan?.version || 1) + 1} for new purchases; existing subscribers keep their snapshot.
                 </span>
               </label>
             )}
@@ -917,7 +910,7 @@ export default function PlansView({
             ? `Archive Plan — ${pendingStatusAction?.plan?.name}`
             : `${pendingStatusAction?.plan?.isActive !== false ? 'Deactivate' : 'Activate'} Plan — ${pendingStatusAction?.plan?.name}`
         }
-        subtitle="Existing subscribers retain their active subscription terms."
+        subtitle="Existing subscribers keep their current terms."
         footer={
           <>
             <button type="button" onClick={closeModal} className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400">

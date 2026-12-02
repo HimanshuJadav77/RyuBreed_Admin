@@ -1190,8 +1190,12 @@ export class AdminController {
       const resp = await workerClient.previewAnnouncement(req.body || {});
       return res.json({
         success: true,
+        targetType: resp?.targetType,
+        deliveryChannel: resp?.deliveryChannel,
+        expiringWithinDays: resp?.expiringWithinDays,
         estimatedCount: resp?.estimatedCount ?? 0,
         matchedInstituteIds: resp?.matchedInstituteIds || [],
+        matchedInstituteNames: resp?.matchedInstituteNames || [],
         totalEvaluated: resp?.totalEvaluated ?? 0,
       });
     } catch (e) {

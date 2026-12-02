@@ -347,9 +347,9 @@ export default function DataTransferView({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100">Data Import & Export</h1>
+          <h1 className="text-xl font-semibold text-zinc-100">Import & export</h1>
           <p className="text-sm text-zinc-400 mt-0.5">
-            Validated bulk Excel (.xlsx) import and paginated institute dataset export.
+            Bulk Excel import and institute data export.
           </p>
         </div>
         <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-900 p-1">
@@ -360,7 +360,7 @@ export default function DataTransferView({
               activeTab === 'import' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Import Workbook
+            Import
           </button>
           <button
             type="button"
@@ -369,7 +369,7 @@ export default function DataTransferView({
               activeTab === 'export' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Export Datasets
+            Export
           </button>
         </div>
       </div>
@@ -395,10 +395,10 @@ export default function DataTransferView({
               <div>
                 <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
                   <FileSpreadsheet size={16} className="text-indigo-400" />
-                  1. Download Import Template (.xlsx)
+                  1. Download template
                 </h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Templates include Metadata schema version 1.0, required-field indicators (*), and column descriptions.
+                  Templates include required-field markers and column descriptions.
                 </p>
               </div>
               <button
@@ -406,7 +406,7 @@ export default function DataTransferView({
                 onClick={handleDownloadTemplate}
                 className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium border border-zinc-700"
               >
-                <Download size={14} /> Download Template
+                <Download size={14} /> Download template
               </button>
             </div>
             <div className="flex flex-wrap gap-3 pt-1">
@@ -431,12 +431,12 @@ export default function DataTransferView({
           >
             <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
               <Upload size={16} className="text-indigo-400" />
-              2. Upload & Validate Workbook
+              2. Upload workbook
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">
-                  Scope to Institute (Optional)
+                  Institute (optional)
                 </label>
                 <select
                   value={targetInstituteId}
@@ -453,21 +453,21 @@ export default function DataTransferView({
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">
-                  Duplicate / Conflict Policy
+                  On conflict
                 </label>
                 <select
                   value={onConflict}
                   onChange={(e) => setOnConflict(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100"
                 >
-                  <option value="reject">Reject existing records (Strict)</option>
-                  <option value="skip">Skip existing records</option>
-                  <option value="update">Explicit Update / Merge existing</option>
+                  <option value="reject">Reject existing (strict)</option>
+                  <option value="skip">Skip existing</option>
+                  <option value="update">Update / merge existing</option>
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">
-                  Workbook File (.xlsx, max 5 MB)
+                  Workbook (.xlsx, max 5 MB)
                 </label>
                 <input
                   type="file"
@@ -483,7 +483,7 @@ export default function DataTransferView({
                 disabled={previewLoading}
                 className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium"
               >
-                {previewLoading ? 'Validating...' : 'Validate & Preview'}
+                {previewLoading ? 'Validating...' : 'Validate & preview'}
               </button>
             </div>
           </form>
@@ -516,14 +516,14 @@ export default function DataTransferView({
                       onClick={() => setShowErrorsDialog(true)}
                       className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200"
                     >
-                      View Errors ({previewResult.errors.length})
+                      View errors ({previewResult.errors.length})
                     </button>
                     <button
                       type="button"
                       onClick={handleDownloadErrors}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-red-950/60 hover:bg-red-900/60 border border-red-800/50 text-xs text-red-200"
                     >
-                      <Download size={13} /> Download Error Report
+                      <Download size={13} /> Download error report
                     </button>
                   </div>
                 )}
@@ -546,7 +546,7 @@ export default function DataTransferView({
                     onChange={(e) => setConfirmChecked(e.target.checked)}
                     className="rounded border-zinc-700 bg-zinc-950 text-indigo-600"
                   />
-                  I confirm that I have reviewed the validation summary and want to commit {previewResult.summary.valid} records.
+                  I've reviewed the summary and want to import {previewResult.summary.valid} records.
                 </label>
                 <button
                   type="button"
@@ -554,7 +554,7 @@ export default function DataTransferView({
                   onClick={handleConfirmImport}
                   className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-medium"
                 >
-                  {confirmLoading ? 'Importing...' : 'Confirm & Import'}
+                  {confirmLoading ? 'Importing...' : 'Confirm import'}
                 </button>
               </div>
             </div>
@@ -562,10 +562,10 @@ export default function DataTransferView({
 
           {importOutcome && (
             <div className="bg-zinc-900/70 border border-zinc-800 rounded-lg p-5 space-y-2 text-sm text-zinc-200">
-              <div className="font-semibold">Import Result: {importOutcome.status}</div>
+              <div className="font-semibold">Import result: {importOutcome.status}</div>
               <div className="text-xs text-zinc-400">
                 Created: {importOutcome.importedCount} | Updated: {importOutcome.updatedCount} | Skipped:{' '}
-                {importOutcome.skippedCount} | Failed Batches: {importOutcome.failedBatches}
+                {importOutcome.skippedCount} | Failed batches: {importOutcome.failedBatches}
               </div>
             </div>
           )}
@@ -578,26 +578,26 @@ export default function DataTransferView({
             onSubmit={handleStartExport}
             className="bg-zinc-900/70 border border-zinc-800 rounded-lg p-5 space-y-4"
           >
-            <h2 className="text-sm font-semibold text-zinc-100">Configure Dataset Export (.xlsx)</h2>
+            <h2 className="text-sm font-semibold text-zinc-100">Export data</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1">Export Scope</label>
+                <label className="block text-xs font-medium text-zinc-300 mb-1">Export scope</label>
                 <select
                   value={exportScope}
                   onChange={(e) => setExportScope(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100"
                 >
-                  <option value="single">Single Institute Complete Dataset</option>
-                  <option value="selected">Selected Institutes (Shared Worksheets)</option>
-                  <option value="filtered">Filtered Institutes</option>
-                  {superAdmin && <option value="all">All Institutes (Super Admin)</option>}
+                  <option value="single">Single institute — full dataset</option>
+                  <option value="selected">Selected institutes (shared worksheets)</option>
+                  <option value="filtered">Filtered institutes</option>
+                  {superAdmin && <option value="all">All institutes (Super Admin)</option>}
                 </select>
               </div>
 
               {(exportScope === 'single' || exportScope === 'selected') && (
                 <div className="md:col-span-2">
                   <label className="block text-xs font-medium text-zinc-300 mb-1">
-                    {exportScope === 'single' ? 'Select Institute' : 'Select Institutes'}
+                    {exportScope === 'single' ? 'Institute' : 'Institutes'}
                   </label>
                   <select
                     multiple={exportScope === 'selected'}
@@ -611,7 +611,7 @@ export default function DataTransferView({
                     }}
                     className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100"
                   >
-                    {exportScope === 'single' && <option value="">-- Choose institute --</option>}
+                    {exportScope === 'single' && <option value="">Select institute</option>}
                     {institutes.map((inst) => (
                       <option key={inst.instituteId || inst.id} value={inst.instituteId || inst.id}>
                         {inst.name} ({inst.instituteId || inst.id})
@@ -624,7 +624,7 @@ export default function DataTransferView({
               {exportScope === 'filtered' && (
                 <>
                   <div>
-                    <label className="block text-xs font-medium text-zinc-300 mb-1">Status Filter</label>
+                    <label className="block text-xs font-medium text-zinc-300 mb-1">Status</label>
                     <select
                       value={filterStatus}
                       onChange={(e) => setFilterStatus(e.target.value)}
@@ -637,7 +637,7 @@ export default function DataTransferView({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-zinc-300 mb-1">Search Filter</label>
+                    <label className="block text-xs font-medium text-zinc-300 mb-1">Search</label>
                     <input
                       type="text"
                       value={filterSearch}
@@ -653,7 +653,7 @@ export default function DataTransferView({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">
-                  Date From (Attendance / Payments / Tests)
+                  From (attendance, payments, tests)
                 </label>
                 <input
                   type="date"
@@ -664,7 +664,7 @@ export default function DataTransferView({
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">
-                  Date To (Optional)
+                  To (optional)
                 </label>
                 <input
                   type="date"
@@ -676,7 +676,7 @@ export default function DataTransferView({
             </div>
 
             <div>
-              <div className="text-xs font-medium text-zinc-300 mb-2">Included Worksheets</div>
+              <div className="text-xs font-medium text-zinc-300 mb-2">Worksheets</div>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                 {exportableCategories.map((c) => (
                   <label key={c.key} className="inline-flex items-center gap-2 text-xs text-zinc-300">
@@ -698,7 +698,7 @@ export default function DataTransferView({
                 disabled={exportStarting}
                 className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium"
               >
-                {exportStarting ? 'Starting Export...' : 'Start Export Job'}
+                {exportStarting ? 'Starting...' : 'Start export'}
               </button>
             </div>
           </form>
@@ -718,8 +718,8 @@ export default function DataTransferView({
       <DetailsDialog
         isOpen={showErrorsDialog}
         onClose={() => setShowErrorsDialog(false)}
-        title="Workbook Validation Errors"
-        subtitle="Fix the highlighted worksheet rows and re-upload."
+        title="Validation errors"
+        subtitle="Fix the listed rows and re-upload."
       >
         <DataTable
           rows={previewResult?.errors || []}

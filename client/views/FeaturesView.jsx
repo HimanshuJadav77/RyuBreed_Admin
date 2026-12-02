@@ -34,6 +34,15 @@ export default function FeaturesView({
     return Array.from(set).sort();
   }, [features]);
 
+  const screenCount = useMemo(
+    () => features.filter((f) => f.feature_type === 'screen').length,
+    [features]
+  );
+  const featureCount = useMemo(
+    () => features.filter((f) => f.feature_type !== 'screen').length,
+    [features]
+  );
+
   const filteredRows = useMemo(() => {
     return features.filter((f) => {
       if (typeFilter !== 'all' && f.feature_type !== typeFilter) return false;
@@ -128,7 +137,7 @@ export default function FeaturesView({
     },
     {
       key: 'enabled',
-      label: 'Global Status',
+      label: 'Status',
       sortable: true,
       sortValue: (row) => (row.enabled !== false ? '1_enabled' : '0_disabled'),
       render: (row) =>
@@ -144,7 +153,7 @@ export default function FeaturesView({
     },
     {
       key: 'minimum_app_version',
-      label: 'Min Version',
+      label: 'Min version',
       sortable: true,
       render: (row) => (
         <span className="font-mono text-[11px] text-zinc-300">v{row.minimum_app_version}</span>
@@ -152,7 +161,7 @@ export default function FeaturesView({
     },
     {
       key: 'supported_actions',
-      label: 'Supported Actions',
+      label: 'Capabilities',
       render: (row) => (
         <span className="font-mono text-[11px] text-zinc-400">
           {(row.supported_actions || []).join(', ')}
@@ -182,9 +191,9 @@ export default function FeaturesView({
     <div className="space-y-5 max-w-7xl">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Features & route control</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Features</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Canonical screen and feature registry. Always-accessible routes:{' '}
+            Screen and feature availability. Always accessible:{' '}
             <span className="font-mono text-zinc-300">{alwaysAccessibleRoutes.join(', ')}</span>
           </p>
         </div>
@@ -231,8 +240,8 @@ export default function FeaturesView({
             onChange: setTypeFilter,
             options: [
               { value: 'all', label: 'All types' },
-              { value: 'screen', label: 'Screens (11)' },
-              { value: 'feature', label: 'Features (12)' },
+              { value: 'screen', label: `Screens (${screenCount})` },
+              { value: 'feature', label: `Features (${featureCount})` },
             ],
           },
           {
@@ -255,10 +264,10 @@ export default function FeaturesView({
       <DetailsDialog
         isOpen={Boolean(selectedFeature)}
         onClose={closeDialog}
-        title={selectedFeature ? `${selectedFeature.feature_name}` : 'Feature Details'}
+        title={selectedFeature ? `${selectedFeature.feature_name}` : 'Feature details'}
         subtitle={
           selectedFeature
-            ? `Canonical ID: ${selectedFeature.feature_id} • Type: ${selectedFeature.feature_type}`
+            ? `ID: ${selectedFeature.feature_id} • Type: ${selectedFeature.feature_type}`
             : ''
         }
         footer={
@@ -284,8 +293,8 @@ export default function FeaturesView({
                 {submitting
                   ? 'Saving...'
                   : isDisablingGlobally
-                    ? 'Confirm Global Disable'
-                    : 'Save Configuration'}
+                    ? 'Disable feature'
+                    : 'Save changes'}
               </button>
             )}
           </>
@@ -299,10 +308,10 @@ export default function FeaturesView({
               </div>
             )}
 
-            {/* Immutable Registry Metadata */}
+            {/* Registry metadata */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg border border-zinc-800 bg-zinc-950/60">
               <div>
-                <div className="text-[11px] text-zinc-500">Feature ID (Immutable)</div>
+                <div className="text-[11px] text-zinc-500">Feature ID</div>
                 <div className="font-mono text-zinc-200 mt-0.5">{selectedFeature.feature_id}</div>
               </div>
               <div>
@@ -310,7 +319,7 @@ export default function FeaturesView({
                 <div className="capitalize text-zinc-200 mt-0.5">{selectedFeature.feature_type}</div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Route Key</div>
+                <div className="text-[11px] text-zinc-500">Route key</div>
                 <div className="font-mono text-zinc-200 mt-0.5">{selectedFeature.route_key || 'Sub-feature'}</div>
               </div>
               <div>
@@ -320,7 +329,7 @@ export default function FeaturesView({
             </div>
 
             <div>
-              <div className="text-[11px] text-zinc-500 mb-1">Supported Actions (Registry-Locked)</div>
+              <div className="text-[11px] text-zinc-500 mb-1">Supported actions</div>
               <div className="flex flex-wrap gap-1.5">
                 {(selectedFeature.supported_actions || []).map((act) => (
                   <span
@@ -333,10 +342,10 @@ export default function FeaturesView({
               </div>
             </div>
 
-            {/* Editable Metadata */}
+            {/* Editable metadata */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-800">
               <div>
-                <label className="block font-medium text-zinc-300 mb-1">Display Name *</label>
+                <label className="block font-medium text-zinc-300 mb-1">Name *</label>
                 <input
                   type="text"
                   disabled={!canEdit}
@@ -347,7 +356,7 @@ export default function FeaturesView({
                 />
               </div>
               <div>
-                <label className="block font-medium text-zinc-300 mb-1">Minimum App Version *</label>
+                <label className="block font-medium text-zinc-300 mb-1">Min app version *</label>
                 <input
                   type="text"
                   disabled={!canEdit}
@@ -360,13 +369,13 @@ export default function FeaturesView({
               </div>
             </div>
 
-            {/* Global Enablement */}
+            {/* Global enablement */}
             <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2.5">
               <label className="flex items-center justify-between gap-3 cursor-pointer">
                 <div>
-                  <div className="font-medium text-zinc-200">Global Feature Availability</div>
+                  <div className="font-medium text-zinc-200">Global availability</div>
                   <div className="text-[11px] text-zinc-400">
-                    When disabled, this feature is locked globally across all plans and institutes.
+                    When disabled, this feature is locked across all plans and institutes.
                   </div>
                 </div>
                 <input
@@ -385,10 +394,10 @@ export default function FeaturesView({
                   <div className="flex items-start gap-2 text-amber-300">
                     <AlertTriangle size={15} className="shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-semibold">Global Disable Impact</div>
+                      <div className="font-semibold">Disable impact</div>
                       <p className="text-[11px] text-amber-200/80 mt-0.5">
-                        Disabling <strong>{selectedFeature.feature_id}</strong> globally overrides all active plans
-                        and institute settings until re-enabled. Existing plan/institute records are preserved.
+                        Disabling <strong>{selectedFeature.feature_id}</strong> locks it across all plans and
+                        institutes until re-enabled. Existing records are preserved.
                       </p>
                     </div>
                   </div>
@@ -398,7 +407,7 @@ export default function FeaturesView({
                       checked={confirmDisable}
                       onChange={(e) => setConfirmDisable(e.target.checked)}
                     />
-                    <span>I understand this will immediately lock {selectedFeature.feature_id} for all institutes.</span>
+                    <span>I understand this locks {selectedFeature.feature_id} for all institutes.</span>
                   </label>
                 </div>
               )}

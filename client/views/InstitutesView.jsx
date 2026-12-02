@@ -1,14 +1,62 @@
 import React, { useMemo, useState } from 'react';
 import Modal from '../components/Modal.jsx';
-import DataTable from '../components/DataTable.jsx';
+import DataTable, { StatusBadge } from '../components/DataTable.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
+import { formatDate } from '../utils/format.js';
 import { Check, Copy, Plus, RefreshCw, Sliders } from 'lucide-react';
+
+function getPlanMode(feature, plan) {
+  if (!plan) return 'no_plan';
+  return feature.feature_type === 'screen'
+    ? (plan.screenPermissions?.[feature.feature_id] || 'locked')
+    : (plan.featurePermissions?.[feature.feature_id] || 'locked');
+}
+
+function getRestrictionState(rawRestriction) {
+  const expiresAt = rawRestriction?.expiresAt || null;
+  const isExpiredTemp = Boolean(expiresAt && Date.parse(expiresAt) <= Date.now());
+  const isRestricted = Boolean(
+    !isExpiredTemp &&
+      (rawRestriction === true ||
+        typeof rawRestriction === 'string' ||
+        (rawRestriction && rawRestriction.restricted === true))
+  );
+  const reason = typeof rawRestriction === 'string'
+    ? rawRestriction
+    : (rawRestriction?.reason || 'restricted_by_admin');
+  return { expiresAt, isRestricted, reason };
+}
+
+function getEffectiveAccess(inst) {
+  const accountStatus = (inst.accountStatus || 'active').toLowerCase();
+  const licenseStatus = (inst.licenseStatus || inst.subscriptionStatus || 'unsubscribed').toLowerCase();
+  const validUntil = inst.validUntil || inst.trialEndsAt;
+  const isExpired = Boolean(validUntil && Date.parse(validUntil) <= Date.now());
+
+  if (accountStatus === 'suspended' || accountStatus === 'archived') return { label: 'Blocked', tone: 'danger' };
+  if (licenseStatus === 'revoked') return { label: 'Revoked', tone: 'danger' };
+  if (inst.isLifetime) return { label: 'Lifetime Access', tone: 'success' };
+  if (licenseStatus === 'cancelled') return { label: 'Cancelled', tone: 'warning' };
+  if (licenseStatus === 'expired' || isExpired) return { label: 'Expired', tone: 'warning' };
+  if (licenseStatus === 'trial') return { label: 'Trial Access', tone: 'info' };
+  if (licenseStatus === 'active') return { label: 'Full Access', tone: 'success' };
+  return { label: 'No Access', tone: 'neutral' };
+}
+
+function formatQuota(value) {
+  const number = Number(value);
+  if (value === undefined || value === null || number < 0 || number >= 999999) return 'Unlimited';
+  return String(value);
+}
 
 export default function InstitutesView({
   institutes = [],
   plans = [],
   features = [],
+  subscriptions = [],
+  payments = [],
+  trials = [],
   user = null,
   onRefresh,
   onAction,
@@ -302,41 +350,13 @@ export default function InstitutesView({
 
   const renderAccountBadge = (inst) => {
     const acc = (inst.accountStatus || 'active').toLowerCase();
-    if (acc === 'suspended') {
-      return (
-        <span className="inline-flex px-2 py-0.5 rounded text-[10px] font-medium bg-amber-950/60 text-amber-400 border border-amber-800/40">
-          Suspended
-        </span>
-      );
-    }
-    if (acc === 'archived') {
-      return (
-        <span className="inline-flex px-2 py-0.5 rounded text-[10px] font-medium bg-zinc-800 text-zinc-400 border border-zinc-700">
-          Archived
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-950/60 text-emerald-400 border border-emerald-800/40">
-        Active
-      </span>
-    );
+    const tone = acc === 'suspended' ? 'warning' : acc === 'archived' ? 'neutral' : 'success';
+    return <StatusBadge tone={tone}>{acc}</StatusBadge>;
   };
 
   const renderSubStatusBadge = (inst) => {
     const status = (inst.licenseStatus || inst.subscriptionStatus || 'unsubscribed').toLowerCase();
-    const styles = {
-      active: 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40',
-      trial: 'bg-sky-950/60 text-sky-400 border-sky-800/40',
-      expired: 'bg-amber-950/60 text-amber-400 border-amber-800/40',
-      revoked: 'bg-red-950/60 text-red-400 border-red-800/40',
-      unsubscribed: 'bg-zinc-800 text-zinc-400 border-zinc-700',
-    };
-    return (
-      <span className={`inline-flex px-2 py-0.5 rounded text-[11px] font-mono border capitalize ${styles[status] || styles.unsubscribed}`}>
-        {status}
-      </span>
-    );
+    return <StatusBadge status={status}>{status}</StatusBadge>;
   };
 
   const columns = [
@@ -391,8 +411,19 @@ export default function InstitutesView({
       render: renderSubStatusBadge,
     },
     {
+      key: 'effectiveAccess',
+      label: 'Effective Access',
+      sortable: true,
+      sortValue: (inst) => getEffectiveAccess(inst).label,
+      render: (inst) => {
+        const access = getEffectiveAccess(inst);
+        return <StatusBadge tone={access.tone}>{access.label}</StatusBadge>;
+      },
+    },
+    {
       key: 'studentsCount',
       label: 'Usage',
+      align: 'right',
       render: (inst) => (
         <span className="font-mono text-[11px] text-zinc-400">
           {inst.studentsCount ?? 0} students • {inst.batchesCount ?? 0} batches
@@ -401,14 +432,14 @@ export default function InstitutesView({
     },
     {
       key: 'createdAt',
-      label: 'Registered / Activity',
+      label: 'Activity',
       sortable: true,
       sortValue: (inst) => inst.createdAt || '',
       render: (inst) => (
         <div className="font-mono text-[11px] text-zinc-400">
-          <div>Reg: {inst.createdAt ? new Date(inst.createdAt).toLocaleDateString('en-IN') : '—'}</div>
+          <div>Reg: {formatDate(inst.createdAt)}</div>
           <div className="text-[10px] text-zinc-500">
-            Act: {(inst.lastSyncedAt || inst.updatedAt) ? new Date(inst.lastSyncedAt || inst.updatedAt).toLocaleDateString('en-IN') : '—'}
+            Act: {formatDate(inst.lastSyncedAt || inst.updatedAt)}
           </div>
         </div>
       ),
@@ -465,7 +496,7 @@ export default function InstitutesView({
         <div>
           <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Institutes</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Manage institute accounts, lifecycle states, subscriptions, and feature restrictions.
+            Accounts, lifecycle states, subscriptions, and feature access.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -487,7 +518,7 @@ export default function InstitutesView({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white"
             >
               <Plus size={14} />
-              <span>Create Institute</span>
+              <span>Create institute</span>
             </button>
           )}
         </div>
@@ -544,8 +575,8 @@ export default function InstitutesView({
       <Modal
         isOpen={modalType === 'create'}
         onClose={closeModal}
-        title="Create Institute"
-        description="Register a new institute record with a unique identifier."
+        title="Create institute"
+        description="Add a new institute record."
       >
         <form onSubmit={handleFormSubmit} className="space-y-3 text-xs">
           {modalError && (
@@ -615,10 +646,10 @@ export default function InstitutesView({
         onClose={closeModal}
         title={
           modalType === 'activate'
-            ? 'Assign Subscription Plan'
+            ? 'Assign plan'
             : modalType === 'trial'
-              ? 'Grant 7-Day Trial'
-              : 'Revoke Subscription'
+              ? 'Grant trial'
+              : 'Revoke subscription'
         }
         description={`${selectedInstitute?.name || 'Institute'} (${selectedInstitute?.id || ''})`}
       >
@@ -672,7 +703,7 @@ export default function InstitutesView({
             </div>
           )}
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Audit Reason</label>
+            <label className="block font-medium text-zinc-300 mb-1">Reason</label>
             <input
               type="text"
               placeholder="Reason for this operation..."
@@ -705,7 +736,7 @@ export default function InstitutesView({
         title={selectedInstitute ? `${selectedInstitute.name || 'Institute'} — Details` : 'Institute Details'}
         subtitle={
           selectedInstitute
-            ? `ID: ${selectedInstitute.id || selectedInstitute._id} • Account: ${(selectedInstitute.accountStatus || 'active').toUpperCase()} • Plan: ${selectedInstitute.planTier || 'None'}`
+            ? `ID: ${selectedInstitute.id || selectedInstitute._id} · Account: ${(selectedInstitute.accountStatus || 'active').toUpperCase()} · Plan: ${selectedInstitute.planTier || 'None'}`
             : ''
         }
         footer={
@@ -725,6 +756,50 @@ export default function InstitutesView({
             (p) => p.id?.toLowerCase() === (selectedInstitute.planTier || '').toLowerCase()
           );
           const restrictions = selectedInstitute.restrictedFeatures || {};
+          const instSubscriptions = subscriptions.filter((s) => (s.instituteId || s.userId) === instId);
+          const currentSubscription =
+            instSubscriptions.find((s) => ['active', 'trial'].includes((s.status || '').toLowerCase())) ||
+            instSubscriptions[0] ||
+            null;
+          const instPayments = payments.filter((p) => p.instituteId === instId);
+          const latestPayment = instPayments[0] || null;
+          const instTrials = trials.filter((t) => t.instituteId === instId);
+          const latestTrial = instTrials[0] || null;
+          const licenseStatus = (
+            selectedInstitute.licenseStatus ||
+            selectedInstitute.subscriptionStatus ||
+            currentSubscription?.status ||
+            'unsubscribed'
+          ).toLowerCase();
+          const licenseValidUntil =
+            selectedInstitute.validUntil ||
+            selectedInstitute.trialEndsAt ||
+            currentSubscription?.endAt ||
+            latestTrial?.trialEndsAt ||
+            latestTrial?.endAt;
+          const licenseKey =
+            selectedInstitute.licenseKey || currentSubscription?.licenseKey || latestTrial?.licenseKey || null;
+          const effectiveAccess = getEffectiveAccess({
+            ...selectedInstitute,
+            licenseStatus,
+            validUntil: licenseValidUntil,
+          });
+          const planAccessibleCount = matchedPlan
+            ? features.filter((f) => getPlanMode(f, matchedPlan) !== 'locked').length
+            : 0;
+          const restrictionCount = features.filter(
+            (f) => getRestrictionState(restrictions[f.feature_id]).isRestricted
+          ).length;
+          const effectiveAccessibleCount = features.filter(
+            (f) =>
+              f.enabled !== false &&
+              !getRestrictionState(restrictions[f.feature_id]).isRestricted &&
+              getPlanMode(f, matchedPlan) !== 'locked'
+          ).length;
+          const planQuotas = matchedPlan?.quotas || {};
+          const trialStatus = latestTrial?.status || (licenseStatus === 'trial' ? 'trial' : null);
+          const trialStart = latestTrial?.trialStartedAt || latestTrial?.startedAt;
+          const trialEnd = latestTrial?.trialEndsAt || latestTrial?.endAt || selectedInstitute.trialEndsAt;
 
           return (
             <div className="space-y-5">
@@ -734,10 +809,105 @@ export default function InstitutesView({
                 </div>
               )}
 
+              {/* Plan, Billing & Access Snapshot */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Plan</div>
+                  <div className="text-zinc-200 font-medium">
+                    {matchedPlan?.name || selectedInstitute.planTier || 'No plan assigned'}
+                  </div>
+                  <div className="font-mono text-[11px] text-zinc-400">
+                    {selectedInstitute.planTier || '—'}
+                    {matchedPlan
+                      ? ` • ${matchedPlan.currencySymbol || '₹'}${matchedPlan.price ?? 0}/${matchedPlan.durationDays || 30}d`
+                      : ''}
+                  </div>
+                  {matchedPlan && (
+                    <div className="text-[10px] text-zinc-500">
+                      {formatQuota(planQuotas.maxStudents)} students • {formatQuota(planQuotas.maxBatches)} batches •{' '}
+                      {formatQuota(planQuotas.maxStaff)} staff
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Subscription</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge status={licenseStatus}>{licenseStatus}</StatusBadge>
+                    {selectedInstitute.isLifetime && <StatusBadge tone="success">Lifetime</StatusBadge>}
+                  </div>
+                  <div className="font-mono text-[11px] text-zinc-400">
+                    {currentSubscription
+                      ? (currentSubscription.id || currentSubscription._id)
+                      : 'No subscription record'}
+                  </div>
+                  {currentSubscription && (
+                    <div className="text-[10px] text-zinc-500">
+                      {formatDate(currentSubscription.startAt || currentSubscription.activatedAt)} →{' '}
+                      {formatDate(currentSubscription.endAt || currentSubscription.validUntil)}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Effective Access</div>
+                  <StatusBadge tone={effectiveAccess.tone}>{effectiveAccess.label}</StatusBadge>
+                  <div className="text-[10px] text-zinc-500">
+                    Account: {(selectedInstitute.accountStatus || 'active').toLowerCase()} • License: {licenseStatus}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Payment</div>
+                  <div className="text-zinc-200 font-medium">
+                    {latestPayment
+                      ? `${latestPayment.currencySymbol || '₹'}${latestPayment.amount ?? 0} ${latestPayment.currency || 'INR'}`
+                      : 'No payment records'}
+                  </div>
+                  {latestPayment && (
+                    <>
+                      <StatusBadge status={latestPayment.status}>{latestPayment.status || 'unknown'}</StatusBadge>
+                      <div className="text-[10px] text-zinc-500">
+                        {instPayments.length} record(s) • {formatDate(latestPayment.createdAt)}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Trial</div>
+                  <div>
+                    {trialStatus ? (
+                      <StatusBadge status={trialStatus}>{trialStatus}</StatusBadge>
+                    ) : (
+                      <span className="text-[11px] text-zinc-400">No trial on record</span>
+                    )}
+                  </div>
+                  {(trialStart || trialEnd) && (
+                    <div className="text-[10px] text-zinc-500">
+                      {formatDate(trialStart)} → {formatDate(trialEnd)}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">License</div>
+                  <StatusBadge status={licenseStatus}>{licenseStatus}</StatusBadge>
+                  <div className="font-mono text-[10px] text-zinc-400 break-all">
+                    {licenseKey || 'No license key issued'}
+                  </div>
+                  <div className="text-[10px] text-zinc-500">
+                    {selectedInstitute.isLifetime
+                      ? 'Lifetime license'
+                      : `Valid until ${formatDate(licenseValidUntil)}`}
+                  </div>
+                </div>
+              </div>
+
               {/* Profile & Operational Settings */}
               <form onSubmit={handleSaveProfile} className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="text-xs font-semibold text-zinc-200">Institute Profile & Settings</div>
+                  <div className="text-xs font-semibold text-zinc-200">Profile</div>
                   {renderAccountBadge(selectedInstitute)}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -781,7 +951,7 @@ export default function InstitutesView({
                       disabled={submitting}
                       className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium disabled:opacity-50"
                     >
-                      Save Profile
+                      Save
                     </button>
                   </div>
                 )}
@@ -790,7 +960,7 @@ export default function InstitutesView({
               {/* Lifecycle Controls (Super Admin Only) */}
               {canSuperManage && (
                 <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-3">
-                  <div className="text-xs font-semibold text-zinc-200">Account Lifecycle (Super Admin)</div>
+                  <div className="text-xs font-semibold text-zinc-200">Account lifecycle</div>
                   <div className="flex flex-wrap gap-2">
                     {accStatus === 'active' && (
                       <>
@@ -802,7 +972,7 @@ export default function InstitutesView({
                           }}
                           className="px-3 py-1 rounded border border-amber-800/60 bg-amber-950/30 text-amber-300 hover:bg-amber-950/60 text-xs"
                         >
-                          Suspend Account
+                          Suspend
                         </button>
                         <button
                           type="button"
@@ -812,7 +982,7 @@ export default function InstitutesView({
                           }}
                           className="px-3 py-1 rounded border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 text-xs"
                         >
-                          Archive Account
+                          Archive
                         </button>
                       </>
                     )}
@@ -823,7 +993,7 @@ export default function InstitutesView({
                         onClick={() => handleLifecycleAction('reactivate', instId)}
                         className="px-3 py-1 rounded border border-emerald-800/60 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/60 text-xs"
                       >
-                        Reactivate Account
+                        Reactivate
                       </button>
                     )}
                     {accStatus === 'archived' && (
@@ -833,7 +1003,7 @@ export default function InstitutesView({
                         onClick={() => handleLifecycleAction('restore', instId)}
                         className="px-3 py-1 rounded border border-emerald-800/60 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/60 text-xs"
                       >
-                        Restore Archived Account
+                        Restore account
                       </button>
                     )}
                     <button
@@ -845,7 +1015,7 @@ export default function InstitutesView({
                       }}
                       className="px-3 py-1 rounded border border-red-900/60 bg-red-950/30 text-red-300 hover:bg-red-950/60 text-xs ml-auto"
                     >
-                      Delete Permanently
+                      Delete permanently
                     </button>
                   </div>
 
@@ -896,19 +1066,40 @@ export default function InstitutesView({
                 </div>
               )}
 
-              {/* Feature Entitlements & Manual Restrictions */}
+              {/* Screen & Feature Entitlements */}
               <div>
-                <div className="text-xs font-semibold text-zinc-200 mb-1">
-                  Feature Entitlements & Manual Restrictions
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <div className="text-xs font-semibold text-zinc-200">
+                    Access entitlements
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge tone="info">
+                      Plan: {planAccessibleCount}/{features.length}
+                    </StatusBadge>
+                    <StatusBadge tone={restrictionCount > 0 ? 'danger' : 'neutral'}>
+                      Institute restrictions: {restrictionCount}
+                    </StatusBadge>
+                    <StatusBadge
+                      tone={
+                        effectiveAccessibleCount === features.length
+                          ? 'success'
+                          : effectiveAccessibleCount > 0
+                            ? 'warning'
+                            : 'danger'
+                      }
+                    >
+                      Effective: {effectiveAccessibleCount}/{features.length}
+                    </StatusBadge>
+                  </div>
                 </div>
                 <p className="text-[11px] text-zinc-400 mb-2">
-                  Precedence: Global Disable → Manual Institute Restriction → Plan Entitlement. Restoring removes only manual restrictions.
+                  Effective access combines plan entitlements with institute restrictions.
                 </p>
 
                 {canSuperManage && bulkSelectedIds.length > 0 && (
                   <div className="p-2.5 mb-2 rounded-lg border border-zinc-800 bg-zinc-900 space-y-2">
                     <div className="text-[11px] font-medium text-zinc-200">
-                      Bulk Action ({bulkSelectedIds.length} selected)
+                      Bulk action ({bulkSelectedIds.length} selected)
                     </div>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
@@ -931,7 +1122,7 @@ export default function InstitutesView({
                         onClick={() => handleBulkRestrictions(true)}
                         className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-xs"
                       >
-                        Restrict Selected
+                        Restrict selected
                       </button>
                       <button
                         type="button"
@@ -939,7 +1130,7 @@ export default function InstitutesView({
                         onClick={() => handleBulkRestrictions(false)}
                         className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-xs"
                       >
-                        Restore Selected
+                        Restore selected
                       </button>
                     </div>
                   </div>
@@ -950,10 +1141,11 @@ export default function InstitutesView({
                     <thead>
                       <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
                         {canSuperManage && <th className="py-2 px-2 w-7"></th>}
-                        <th className="py-2 px-3 font-medium">Feature</th>
-                        <th className="py-2 px-3 font-medium">Plan</th>
+                        <th className="py-2 px-3 font-medium">Screen / Feature</th>
+                        <th className="py-2 px-3 font-medium">Type</th>
+                        <th className="py-2 px-3 font-medium">Plan Access</th>
                         <th className="py-2 px-3 font-medium">Global</th>
-                        <th className="py-2 px-3 font-medium">Manual Restriction</th>
+                        <th className="py-2 px-3 font-medium">Institute Restriction</th>
                         <th className="py-2 px-3 font-medium">Effective</th>
                         {canSuperManage && (
                           <th className="py-2 px-3 font-medium text-right">Action</th>
@@ -962,21 +1154,10 @@ export default function InstitutesView({
                     </thead>
                     <tbody className="divide-y divide-zinc-800/70">
                       {features.map((f) => {
-                        const planMode = f.feature_type === 'screen'
-                          ? (matchedPlan?.screenPermissions?.[f.feature_id] || 'locked')
-                          : (matchedPlan?.featurePermissions?.[f.feature_id] || 'locked');
+                        const planMode = getPlanMode(f, matchedPlan);
                         const rawRest = restrictions[f.feature_id];
-                        const expStr = rawRest?.expiresAt || null;
-                        const isExpiredTemp = expStr && Date.parse(expStr) <= Date.now();
-                        const isRestricted = Boolean(
-                          !isExpiredTemp &&
-                          (rawRest === true ||
-                            typeof rawRest === 'string' ||
-                            (rawRest && rawRest.restricted === true))
-                        );
-                        const restReason = typeof rawRest === 'string'
-                          ? rawRest
-                          : (rawRest?.reason || 'restricted_by_admin');
+                        const { expiresAt: expStr, isRestricted, reason: restReason } =
+                          getRestrictionState(rawRest);
                         const effectiveMode = f.enabled === false || isRestricted ? 'locked' : planMode;
                         const isChecked = bulkSelectedIds.includes(f.feature_id);
 
@@ -1002,25 +1183,28 @@ export default function InstitutesView({
                                 <div className="text-zinc-200 font-medium">{f.feature_name}</div>
                                 <div className="font-mono text-[10px] text-zinc-500">{f.feature_id}</div>
                               </td>
+                              <td className="py-2 px-3">
+                                <span className="font-mono text-[10px] text-zinc-500">
+                                  {f.feature_type === 'screen' ? 'screen' : 'feature'}
+                                </span>
+                              </td>
                               <td className="py-2 px-3 font-mono text-[11px] text-zinc-300">
-                                {matchedPlan ? planMode : 'no_plan'}
+                                {matchedPlan ? planMode.replace(/_/g, ' ') : 'no plan'}
                               </td>
                               <td className="py-2 px-3">
-                                {f.enabled !== false ? (
-                                  <span className="text-emerald-400 text-[11px]">Enabled</span>
-                                ) : (
-                                  <span className="text-red-400 text-[11px]">Disabled</span>
-                                )}
+                                <StatusBadge status={f.enabled !== false ? 'enabled' : 'disabled'}>
+                                  {f.enabled !== false ? 'Enabled' : 'Disabled'}
+                                </StatusBadge>
                               </td>
                               <td className="py-2 px-3">
                                 {isRestricted ? (
                                   <div>
-                                    <span className="text-red-400 font-medium text-[11px]">Restricted</span>
+                                    <StatusBadge tone="danger">Restricted</StatusBadge>
                                     <div className="text-[10px] text-zinc-400">{restReason}</div>
                                     {(rawRest?.createdBy || expStr) && (
                                       <div className="text-[10px] font-mono text-zinc-500">
                                         {rawRest?.createdBy ? `by ${rawRest.createdBy}` : ''}
-                                        {expStr ? ` • exp ${new Date(expStr).toLocaleDateString('en-IN')}` : ''}
+                                        {expStr ? ` • exp ${formatDate(expStr)}` : ''}
                                       </div>
                                     )}
                                   </div>
@@ -1028,8 +1212,10 @@ export default function InstitutesView({
                                   <span className="text-zinc-500 text-[11px]">None</span>
                                 )}
                               </td>
-                              <td className="py-2 px-3 font-mono text-[11px] text-zinc-200">
-                                {effectiveMode}
+                              <td className="py-2 px-3">
+                                <StatusBadge status={effectiveMode}>
+                                  {effectiveMode.replace(/_/g, ' ')}
+                                </StatusBadge>
                               </td>
                               {canSuperManage && (
                                 <td className="py-2 px-3 text-right">
@@ -1062,7 +1248,7 @@ export default function InstitutesView({
                             </tr>
                             {canSuperManage && restrictTargetId === f.feature_id && (
                               <tr className="bg-zinc-950/80">
-                                <td colSpan={7} className="p-3">
+                                <td colSpan={canSuperManage ? 8 : 6} className="p-3">
                                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                                     <input
                                       type="text"

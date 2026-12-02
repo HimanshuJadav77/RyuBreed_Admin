@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
-import DataTable from '../components/DataTable.jsx';
+import DataTable, { StatusBadge } from '../components/DataTable.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
+import { formatDateTime } from '../utils/format.js';
 
 export default function AuditView({ logs = [], loading, error }) {
   const [dateFrom, setDateFrom] = useState('');
@@ -56,49 +57,64 @@ export default function AuditView({ logs = [], loading, error }) {
     {
       key: 'timestamp',
       label: 'Timestamp',
-      render: (log) => {
-        const ts = log.timestamp || log.createdAt || log.date;
-        return ts ? new Date(ts).toLocaleString('en-IN') : '—';
-      },
+      sortable: true,
+      sortValue: (log) => log.timestamp || log.createdAt || log.date || '',
+      render: (log) => (
+        <span className="font-mono text-[11px] text-zinc-400">
+          {formatDateTime(log.timestamp || log.createdAt || log.date)}
+        </span>
+      ),
     },
     {
       key: 'action',
       label: 'Action',
+      sortable: true,
       render: (log) => (
-        <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-800 text-zinc-200 border border-zinc-700">
-          {log.action || 'UNKNOWN'}
-        </span>
+        <StatusBadge tone="neutral">{log.action || 'UNKNOWN'}</StatusBadge>
       ),
     },
-    { key: 'category', label: 'Category', render: (log) => log.category || 'system' },
     {
       key: 'outcome',
       label: 'Outcome',
+      sortable: true,
       render: (log) => (
-        <span
-          className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-            log.outcome === 'failure'
-              ? 'bg-red-950/60 text-red-300 border border-red-800/50'
-              : 'bg-emerald-950/60 text-emerald-300 border border-emerald-800/50'
-          }`}
-        >
+        <StatusBadge status={log.outcome || 'success'}>
           {log.outcome || 'success'}
-        </span>
+        </StatusBadge>
       ),
+    },
+    {
+      key: 'category',
+      label: 'Category',
+      sortable: true,
+      render: (log) => <span className="capitalize text-zinc-300">{log.category || 'system'}</span>,
     },
     {
       key: 'targetInstituteId',
       label: 'Institute',
-      render: (log) => log.targetInstituteId || log.instituteId || '—',
+      sortable: true,
+      sortValue: (log) => log.targetInstituteId || log.instituteId || '',
+      render: (log) => (
+        <span className="font-mono text-[11px] text-zinc-300">
+          {log.targetInstituteId || log.instituteId || '—'}
+        </span>
+      ),
     },
     {
       key: 'actor',
       label: 'Actor',
-      render: (log) => log.performedBy || log.operator || log.adminEmail || '—',
+      sortable: true,
+      sortValue: (log) => log.performedBy || log.operator || log.adminEmail || '',
+      render: (log) => (
+        <span className="font-mono text-[11px] text-zinc-300">
+          {log.performedBy || log.operator || log.adminEmail || '—'}
+        </span>
+      ),
     },
     {
       key: 'details',
       label: 'Details',
+      align: 'right',
       render: (log) => (
         <button
           type="button"
@@ -118,9 +134,9 @@ export default function AuditView({ logs = [], loading, error }) {
     <div className="space-y-6 max-w-7xl">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Security & Audit Trail</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Audit log</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Immutable, secret-redacted log of administrative, billing, backup, and data-transfer operations.
+            Administrative, billing, backup, and data-transfer operations.
           </p>
         </div>
         <button
@@ -128,7 +144,7 @@ export default function AuditView({ logs = [], loading, error }) {
           onClick={handleExportFiltered}
           className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium border border-zinc-700"
         >
-          <Download size={14} /> Export Filtered (.xlsx)
+          <Download size={14} /> Export filtered
         </button>
       </div>
 
@@ -138,7 +154,7 @@ export default function AuditView({ logs = [], loading, error }) {
         </div>
       )}
 
-      {/* Structured Filters */}
+      {/* Filters */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 bg-zinc-900/50 border border-zinc-800 rounded-lg p-3">
         <input
           type="date"
@@ -223,7 +239,7 @@ export default function AuditView({ logs = [], loading, error }) {
         isOpen={Boolean(selectedLog)}
         onClose={() => setSelectedLog(null)}
         title={selectedLog?.action || 'Audit Event Details'}
-        subtitle={selectedLog?.timestamp ? new Date(selectedLog.timestamp).toLocaleString('en-IN') : ''}
+        subtitle={selectedLog?.timestamp ? formatDateTime(selectedLog.timestamp) : ''}
       >
         {selectedLog && (
           <div className="space-y-4 text-xs">

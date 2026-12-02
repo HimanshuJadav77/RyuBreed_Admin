@@ -20,9 +20,7 @@
   <div class="bg-zinc-900/60 border border-zinc-800/80 max-w-sm w-full rounded-xl p-6 shadow-2xl backdrop-blur-sm space-y-5">
     <!-- Brand Header -->
     <div class="text-center mb-6">
-      <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-600 font-bold text-white text-xl tracking-tight shadow-lg shadow-indigo-600/20 mb-3">
-        R
-      </div>
+      <img src="/public/images/app_logo.png" alt="RyuBreed Academia" class="inline-block w-12 h-12 object-contain mb-3">
       <h1 class="text-lg font-semibold text-zinc-100 tracking-tight">RyuBreed Academia</h1>
       <p class="text-xs text-zinc-500 font-mono mt-0.5">Admin Login • Management Console</p>
     </div>
@@ -88,7 +86,7 @@
           <button
             type="button"
             id="togglePasswordBtn"
-            aria-label="Toggle password visibility"
+            aria-label="Show password"
             class="absolute inset-y-0 right-0 flex items-center pr-3 text-zinc-500 hover:text-zinc-300 transition-colors"
           >
             <i id="togglePasswordIcon" class="fa-solid fa-eye text-xs"></i>
@@ -142,6 +140,7 @@
       const isPassword = passwordInput.type === 'password';
       passwordInput.type = isPassword ? 'text' : 'password';
       togglePasswordIcon.className = isPassword ? 'fa-solid fa-eye-slash text-xs' : 'fa-solid fa-eye text-xs';
+      togglePasswordBtn.setAttribute('aria-label', isPassword ? 'Hide password' : 'Show password');
     });
 
     function showError(message) {

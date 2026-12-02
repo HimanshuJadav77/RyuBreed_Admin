@@ -1,6 +1,6 @@
 import React from 'react';
 import MetricCard from '../components/MetricCard.jsx';
-import { ArrowUpRight, ShieldCheck, Zap, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, RefreshCw } from 'lucide-react';
 
 export default function DashboardView({ data, monitoring = null, onNavigate, onRefresh, loading }) {
   const {
@@ -22,16 +22,16 @@ export default function DashboardView({ data, monitoring = null, onNavigate, onR
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Executive overview</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Overview</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Real-time subscriber distribution, revenue, dynamic plans, and daily backup controls.
+            Subscribers, revenue, and platform health.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={onRefresh}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 active:scale-[0.98] transition-all duration-200 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             <span>Refresh</span>
@@ -55,24 +55,21 @@ export default function DashboardView({ data, monitoring = null, onNavigate, onR
         <MetricCard
           label="Active trials"
           value={activeTrials}
-          note={trialsExpiringSoon > 0 ? `${trialsExpiringSoon} expiring within 7 days` : '7-day one-time evaluation'}
+          note={trialsExpiringSoon > 0 ? `${trialsExpiringSoon} expiring within 7 days` : 'One-time 7-day trial'}
         />
         <MetricCard
           label="Total platform revenue"
           value={totalRevenue}
           formatCurrency={true}
-          note="Verified Razorpay settlements"
+          note="Verified settlements"
         />
       </div>
 
       {/* Second Row: Live Plan Distribution & Quick Routing */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Live Dynamic Plan Distribution & Safeguards */}
+        {/* Plan Distribution */}
         <div className="lg:col-span-2 rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-zinc-200">Active subscriptions by dynamic plan</h2>
-            <span className="text-[11px] font-mono text-zinc-500">Database-Driven Entitlements</span>
-          </div>
+          <h2 className="text-sm font-semibold text-zinc-200">Subscriptions by plan</h2>
 
           {planDistribution && planDistribution.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -93,45 +90,22 @@ export default function DashboardView({ data, monitoring = null, onNavigate, onR
             </div>
           ) : (
             <div className="p-4 rounded-lg border border-zinc-800/60 bg-zinc-900/40 text-xs text-zinc-500">
-              No active subscriber plan counts recorded yet.
+              No active subscribers yet.
             </div>
           )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2 border-t border-zinc-800/60">
-            <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50 space-y-1">
-              <div className="flex items-center gap-1.5 text-zinc-300 font-medium">
-                <ShieldCheck size={14} className="text-emerald-400" />
-                <span>Signed daily license cache</span>
-              </div>
-              <p className="text-[11px] text-zinc-500 leading-relaxed">
-                Clients verify at most once daily via Worker and enforce exact expiry locally.
-              </p>
-            </div>
-
-            <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50 space-y-1">
-              <div className="flex items-center gap-1.5 text-zinc-300 font-medium">
-                <Zap size={14} className="text-indigo-400" />
-                <span>Daily backup/restore protection</span>
-              </div>
-              <p className="text-[11px] text-zinc-500 leading-relaxed">
-                Combined cloud backup & restore operations are authoritatively bounded per institute per day.
-              </p>
-            </div>
-          </div>
         </div>
 
-        {/* Quick Operations Actions */}
+        {/* Quick Actions */}
         <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-5 space-y-4 flex flex-col justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-200 mb-1">Quick management</h2>
-            <p className="text-xs text-zinc-500 mb-4">Direct shortcuts to live backend workflows.</p>
+            <h2 className="text-sm font-semibold text-zinc-200 mb-4">Quick actions</h2>
 
             <div className="space-y-2">
               <button
                 onClick={() => onNavigate('institutes')}
                 className="w-full flex items-center justify-between p-2.5 rounded-lg border border-zinc-800/60 bg-zinc-900/60 text-xs font-medium text-zinc-200 hover:bg-zinc-800 hover:text-white transition-colors"
               >
-                <span>Directory & grant access</span>
+                <span>Manage institutes</span>
                 <ArrowUpRight size={14} className="text-zinc-400" />
               </button>
 
@@ -139,7 +113,7 @@ export default function DashboardView({ data, monitoring = null, onNavigate, onR
                 onClick={() => onNavigate('plans')}
                 className="w-full flex items-center justify-between p-2.5 rounded-lg border border-zinc-800/60 bg-zinc-900/60 text-xs font-medium text-zinc-200 hover:bg-zinc-800 hover:text-white transition-colors"
               >
-                <span>Dynamic plan CRUD</span>
+                <span>Manage plans</span>
                 <ArrowUpRight size={14} className="text-zinc-400" />
               </button>
 
@@ -147,36 +121,34 @@ export default function DashboardView({ data, monitoring = null, onNavigate, onR
                 onClick={() => onNavigate('audit')}
                 className="w-full flex items-center justify-between p-2.5 rounded-lg border border-zinc-800/60 bg-zinc-900/60 text-xs font-medium text-zinc-200 hover:bg-zinc-800 hover:text-white transition-colors"
               >
-                <span>Inspect audit logs</span>
+                <span>View audit log</span>
                 <ArrowUpRight size={14} className="text-zinc-400" />
               </button>
             </div>
           </div>
 
-          <div className="text-[11px] text-zinc-500 font-mono pt-3 border-t border-zinc-800/60">
-            {expiredSubscriptions > 0 ? (
-              <span className="text-amber-400">{expiredSubscriptions} expired subscription(s) recorded.</span>
-            ) : (
-              <span className="text-zinc-500">All current subscriptions in good standing.</span>
-            )}
-          </div>
+          {expiredSubscriptions > 0 && (
+            <div className="text-[11px] text-amber-400 font-mono pt-3 border-t border-zinc-800/60">
+              {expiredSubscriptions} expired subscription{expiredSubscriptions === 1 ? '' : 's'}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* System Monitoring (Real Measured Telemetry) */}
+      {/* System Health */}
       <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <h2 className="text-sm font-semibold text-zinc-200">System Health & Operational Monitoring</h2>
+          <h2 className="text-sm font-semibold text-zinc-200">System health</h2>
           <span className="text-[11px] font-mono text-zinc-500">
             {monitoring?.lastUpdated
-              ? `Updated: ${new Date(monitoring.lastUpdated).toLocaleTimeString('en-IN')}`
-              : 'Monitoring telemetry unavailable'}
+              ? `Updated ${new Date(monitoring.lastUpdated).toLocaleTimeString('en-IN')}`
+              : 'Unavailable'}
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50">
-            <div className="text-zinc-400">Admin Backend</div>
+            <div className="text-zinc-400">Admin API</div>
             <div className="text-sm font-semibold text-emerald-400 mt-0.5">
               {monitoring?.adminHealth?.status || 'unavailable'}
             </div>
@@ -196,7 +168,7 @@ export default function DashboardView({ data, monitoring = null, onNavigate, onR
           </div>
 
           <div className="p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/50">
-            <div className="text-zinc-400">Firebase Connectivity</div>
+            <div className="text-zinc-400">Firebase</div>
             <div className={`text-sm font-semibold mt-0.5 ${monitoring?.firebaseStatus === 'up' ? 'text-emerald-400' : 'text-amber-400'}`}>
               {monitoring?.firebaseStatus || 'unavailable'}
             </div>

@@ -1,15 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import DataTable from '../components/DataTable.jsx';
+import DataTable, { StatusBadge } from '../components/DataTable.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
+import { formatDate } from '../utils/format.js';
 import { Check, Copy, AlertTriangle } from 'lucide-react';
-
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric' });
-}
 
 export default function SubscriptionsView({
   subscriptions = [],
@@ -68,6 +62,12 @@ export default function SubscriptionsView({
     setModalError(null);
   };
 
+  const openPaymentDetails = (payment) => {
+    setSelectedPayment(payment);
+    setReconcileNote('');
+    setModalError(null);
+  };
+
   const closeAll = () => {
     setSelectedSub(null);
     setSelectedPayment(null);
@@ -76,25 +76,9 @@ export default function SubscriptionsView({
     setSubmitting(false);
   };
 
-  const getStatusBadge = (status) => {
-    const s = (status || '').toLowerCase();
-    const styles = {
-      active: 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40',
-      verified: 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40',
-      paid: 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40',
-      trial: 'bg-sky-950/60 text-sky-400 border-sky-800/40',
-      expired: 'bg-amber-950/60 text-amber-400 border-amber-800/40',
-      pending: 'bg-amber-950/60 text-amber-400 border-amber-800/40',
-      cancelled: 'bg-zinc-800 text-zinc-400 border-zinc-700',
-      revoked: 'bg-red-950/60 text-red-400 border-red-800/40',
-      failed: 'bg-red-950/60 text-red-400 border-red-800/40',
-    };
-    return (
-      <span className={`inline-flex px-2 py-0.5 rounded text-[11px] font-mono border capitalize ${styles[s] || 'bg-zinc-800 text-zinc-400 border-zinc-700'}`}>
-        {status || 'unknown'}
-      </span>
-    );
-  };
+  const getStatusBadge = (status) => (
+    <StatusBadge status={status}>{status || 'unknown'}</StatusBadge>
+  );
 
   const handleSubOperation = async (e) => {
     e.preventDefault();
@@ -194,28 +178,8 @@ export default function SubscriptionsView({
       },
     },
     {
-      key: 'planId',
-      label: 'Plan & Amount',
-      sortable: true,
-      render: (sub) => {
-        const matchedPlan = plans.find((p) => p.id === (sub.planId || sub.planTier));
-        const name = sub.planSnapshot?.name || sub.planName || matchedPlan?.name || sub.planId || sub.planTier || '—';
-        return (
-          <div>
-            <div className="text-zinc-200 font-medium">{name}</div>
-            <div className="font-mono text-[10px] text-zinc-500">ID: {sub.planId || sub.planTier || '—'}</div>
-            {sub.amount != null && (
-              <div className="font-mono text-[10px] text-zinc-400">
-                {sub.currencySymbol || matchedPlan?.currencySymbol || '₹'}{sub.amount} {sub.currency || 'INR'}
-              </div>
-            )}
-          </div>
-        );
-      },
-    },
-    {
       key: 'status',
-      label: 'Sub / Trial / Pay',
+      label: 'Status',
       sortable: true,
       render: (sub) => {
         const instTrials = trials.filter((t) => t.instituteId === sub.instituteId);
@@ -238,6 +202,26 @@ export default function SubscriptionsView({
             {(sub.revokedReason || sub.cancellationReason) && (
               <div className="text-[10px] text-red-400 truncate max-w-[160px]" title={sub.revokedReason || sub.cancellationReason}>
                 Reason: {sub.revokedReason || sub.cancellationReason}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'planId',
+      label: 'Plan & Amount',
+      sortable: true,
+      render: (sub) => {
+        const matchedPlan = plans.find((p) => p.id === (sub.planId || sub.planTier));
+        const name = sub.planSnapshot?.name || sub.planName || matchedPlan?.name || sub.planId || sub.planTier || '—';
+        return (
+          <div>
+            <div className="text-zinc-200 font-medium">{name}</div>
+            <div className="font-mono text-[10px] text-zinc-500">ID: {sub.planId || sub.planTier || '—'}</div>
+            {sub.amount != null && (
+              <div className="font-mono text-[10px] text-zinc-400">
+                {sub.currencySymbol || matchedPlan?.currencySymbol || '₹'}{sub.amount} {sub.currency || 'INR'}
               </div>
             )}
           </div>
@@ -273,8 +257,8 @@ export default function SubscriptionsView({
       sortable: true,
       render: (sub) => (
         <div className="font-mono text-[11px] text-zinc-400">
-          <div>Start: {fmtDate(sub.startAt || sub.activatedAt)}</div>
-          <div>End: {fmtDate(sub.endAt || sub.validUntil)}</div>
+          <div>Start: {formatDate(sub.startAt || sub.activatedAt)}</div>
+          <div>End: {formatDate(sub.endAt || sub.validUntil)}</div>
         </div>
       ),
     },
@@ -310,6 +294,12 @@ export default function SubscriptionsView({
       ),
     },
     {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      render: (p) => getStatusBadge(p.status),
+    },
+    {
       key: 'instituteId',
       label: 'Institute',
       sortable: true,
@@ -318,18 +308,13 @@ export default function SubscriptionsView({
     {
       key: 'amount',
       label: 'Amount',
+      align: 'right',
       sortable: true,
       render: (p) => (
         <span className="font-mono text-zinc-200">
           {p.currency === 'INR' ? '₹' : `${p.currency} `}{p.amount ?? 0}
         </span>
       ),
-    },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      render: (p) => getStatusBadge(p.status),
     },
     {
       key: 'refundStatus',
@@ -340,7 +325,24 @@ export default function SubscriptionsView({
       key: 'createdAt',
       label: 'Date',
       sortable: true,
-      render: (p) => <span className="font-mono text-[11px] text-zinc-400">{fmtDate(p.createdAt)}</span>,
+      render: (p) => <span className="font-mono text-[11px] text-zinc-400">{formatDate(p.createdAt)}</span>,
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (p) => (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            openPaymentDetails(p);
+          }}
+          className="px-2.5 py-1 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-[11px]"
+        >
+          Details
+        </button>
+      ),
     },
   ];
 
@@ -352,33 +354,33 @@ export default function SubscriptionsView({
       render: (t) => <span className="font-mono text-zinc-200">{t.instituteId || t.id || t._id}</span>,
     },
     {
-      key: 'planId',
-      label: 'Trial Plan',
-      sortable: true,
-      render: (t) => <span className="font-mono text-zinc-300">{t.planId || '—'}</span>,
-    },
-    {
       key: 'status',
       label: 'Status',
       sortable: true,
       render: (t) => getStatusBadge(t.status || 'trial'),
     },
     {
-      key: 'trialStartedAt',
-      label: 'Started',
+      key: 'planId',
+      label: 'Trial Plan',
       sortable: true,
-      render: (t) => <span className="font-mono text-zinc-400">{fmtDate(t.trialStartedAt || t.startedAt)}</span>,
-    },
-    {
-      key: 'trialEndsAt',
-      label: 'Ends',
-      sortable: true,
-      render: (t) => <span className="font-mono text-zinc-400">{fmtDate(t.trialEndsAt || t.endAt)}</span>,
+      render: (t) => <span className="font-mono text-zinc-300">{t.planId || '—'}</span>,
     },
     {
       key: 'licenseKey',
       label: 'License Key',
       render: (t) => <span className="font-mono text-[11px] text-zinc-400">{t.licenseKey || '—'}</span>,
+    },
+    {
+      key: 'trialStartedAt',
+      label: 'Started',
+      sortable: true,
+      render: (t) => <span className="font-mono text-zinc-400">{formatDate(t.trialStartedAt || t.startedAt)}</span>,
+    },
+    {
+      key: 'trialEndsAt',
+      label: 'Ends',
+      sortable: true,
+      render: (t) => <span className="font-mono text-zinc-400">{formatDate(t.trialEndsAt || t.endAt)}</span>,
     },
   ];
 
@@ -386,9 +388,9 @@ export default function SubscriptionsView({
     <div className="space-y-5 max-w-7xl">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Subscriptions, payments & licenses</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Subscriptions</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Inspect active subscriptions, purchased plan snapshots, Razorpay transactions, one-time 7-day trials, and signed licenses.
+            Plans, payments, licenses, and trials.
           </p>
         </div>
       </div>
@@ -411,7 +413,7 @@ export default function SubscriptionsView({
         {[
           { id: 'subscriptions', label: `Subscriptions (${subscriptions.length})` },
           { id: 'payments', label: `Payments (${payments.length})` },
-          { id: 'trials', label: `7-Day Trials (${trials.length})` },
+          { id: 'trials', label: `Trials (${trials.length})` },
         ].map((t) => (
           <button
             key={t.id}
@@ -482,11 +484,7 @@ export default function SubscriptionsView({
           ]}
           loading={loading}
           emptyMessage="No payment records found."
-          onRowClick={(p) => {
-            setSelectedPayment(p);
-            setReconcileNote('');
-            setModalError(null);
-          }}
+          onRowClick={openPaymentDetails}
         />
       )}
 
@@ -506,7 +504,7 @@ export default function SubscriptionsView({
       <DetailsDialog
         isOpen={Boolean(selectedSub)}
         onClose={closeAll}
-        title={selectedSub ? `Subscription — ${selectedSub.id || selectedSub._id}` : 'Subscription Details'}
+        title={selectedSub ? `Subscription — ${selectedSub.id || selectedSub._id}` : 'Subscription details'}
         subtitle={selectedSub ? `Institute: ${selectedSub.instituteId || '—'} • Status: ${(selectedSub.status || 'unknown').toUpperCase()}` : ''}
         footer={
           <button type="button" onClick={closeAll} className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-200">
@@ -529,8 +527,8 @@ export default function SubscriptionsView({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 font-mono">
                 <div><span className="text-zinc-500">Plan:</span> {snap?.name || selectedSub.planId || selectedSub.planTier || '—'}</div>
                 <div><span className="text-zinc-500">Version:</span> v{snap?.version || selectedSub.planVersion || 1}</div>
-                <div><span className="text-zinc-500">Start:</span> {fmtDate(selectedSub.startAt)}</div>
-                <div><span className="text-zinc-500">End:</span> {fmtDate(selectedSub.endAt)}</div>
+                <div><span className="text-zinc-500">Start:</span> {formatDate(selectedSub.startAt)}</div>
+                <div><span className="text-zinc-500">End:</span> {formatDate(selectedSub.endAt)}</div>
                 <div className="col-span-2"><span className="text-zinc-500">License Key:</span> {selectedSub.licenseKey || '—'}</div>
                 <div className="col-span-2"><span className="text-zinc-500">Signature:</span> Ed25519 (server-signed)</div>
               </div>
@@ -538,11 +536,11 @@ export default function SubscriptionsView({
               {/* Revocation / Cancellation, History, Payments & Restrictions */}
               {(selectedSub.revokedReason || selectedSub.cancellationReason) && (
                 <div className="p-3 rounded-lg border border-red-800/50 bg-red-950/30 text-red-200">
-                  <div className="font-semibold text-[11px]">Revocation / Cancellation Reason</div>
+                  <div className="font-semibold text-[11px]">Reason</div>
                   <div className="mt-0.5">{selectedSub.revokedReason || selectedSub.cancellationReason}</div>
                   {(selectedSub.revokedAt || selectedSub.cancelledAt) && (
                     <div className="text-[10px] text-red-300/80 font-mono mt-1">
-                      At: {fmtDate(selectedSub.revokedAt || selectedSub.cancelledAt)}
+                      At: {formatDate(selectedSub.revokedAt || selectedSub.cancelledAt)}
                     </div>
                   )}
                 </div>
@@ -557,15 +555,15 @@ export default function SubscriptionsView({
                 return (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
                     <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/50 space-y-1">
-                      <div className="font-semibold text-zinc-200">Institute History ({instSubs.length} subs, {instTrials.length} trials)</div>
+                      <div className="font-semibold text-zinc-200">History ({instSubs.length} subscriptions, {instTrials.length} trials)</div>
                       {instSubs.slice(0, 4).map((s) => (
                         <div key={s.id || s._id} className="font-mono text-zinc-400">
-                          {s.planId || s.planTier} • {s.status} • {fmtDate(s.endAt || s.validUntil)}
+                          {s.planId || s.planTier} • {s.status} • {formatDate(s.endAt || s.validUntil)}
                         </div>
                       ))}
                     </div>
                     <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/50 space-y-1">
-                      <div className="font-semibold text-zinc-200">Payments ({instPayments.length}) & Restrictions ({restrictions.length})</div>
+                      <div className="font-semibold text-zinc-200">Payments ({instPayments.length}) · Restrictions ({restrictions.length})</div>
                       {instPayments.slice(0, 3).map((p) => (
                         <div key={p.id || p.orderId} className="font-mono text-zinc-400">
                           {p.paymentId || p.orderId}: {p.currencySymbol || '₹'}{p.amount ?? '—'} ({p.status})
@@ -584,7 +582,7 @@ export default function SubscriptionsView({
               {/* Super Admin / Authorized Operations */}
               {(canExtend || canSuper) && (
                 <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-3">
-                  <div className="font-semibold text-zinc-200">Subscription & License Operations</div>
+                  <div className="font-semibold text-zinc-200">Operations</div>
                   <div className="flex flex-wrap gap-2">
                     {canExtend && (
                       <button
@@ -592,7 +590,7 @@ export default function SubscriptionsView({
                         onClick={() => { setOpMode('extend'); setOpReason(''); setModalError(null); }}
                         className="px-2.5 py-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200"
                       >
-                        Extend Expiry
+                        Extend expiry
                       </button>
                     )}
                     {canSuper && (
@@ -602,7 +600,7 @@ export default function SubscriptionsView({
                           onClick={() => { setOpMode('revalidate'); setOpReason(''); setModalError(null); }}
                           className="px-2.5 py-1 rounded border border-indigo-800/60 bg-indigo-950/30 text-indigo-300 hover:bg-indigo-950/60"
                         >
-                          Revalidate License
+                          Revalidate license
                         </button>
                         {selectedSub.status !== 'cancelled' && (
                           <button
@@ -610,7 +608,7 @@ export default function SubscriptionsView({
                             onClick={() => { setOpMode('cancel'); setOpReason(''); setModalError(null); }}
                             className="px-2.5 py-1 rounded border border-amber-800/60 bg-amber-950/30 text-amber-300 hover:bg-amber-950/60"
                           >
-                            Cancel Subscription
+                            Cancel subscription
                           </button>
                         )}
                         {(selectedSub.status === 'cancelled' || selectedSub.status === 'revoked') && !isExpiredByDate && (
@@ -619,7 +617,7 @@ export default function SubscriptionsView({
                             onClick={() => { setOpMode('restore'); setOpReason(''); setModalError(null); }}
                             className="px-2.5 py-1 rounded border border-emerald-800/60 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/60"
                           >
-                            Restore Access
+                            Restore access
                           </button>
                         )}
                         {selectedSub.status !== 'revoked' && (
@@ -628,7 +626,7 @@ export default function SubscriptionsView({
                             onClick={() => { setOpMode('revoke'); setOpReason(''); setModalError(null); }}
                             className="px-2.5 py-1 rounded border border-red-900/60 bg-red-950/30 text-red-300 hover:bg-red-950/60"
                           >
-                            Revoke Access
+                            Revoke access
                           </button>
                         )}
                       </>
@@ -639,7 +637,7 @@ export default function SubscriptionsView({
                     <form onSubmit={handleSubOperation} className="p-3 rounded border border-zinc-800 bg-zinc-900 space-y-2.5">
                       {opMode === 'extend' && (
                         <div>
-                          <label className="block text-[11px] text-zinc-400 mb-1">Extension Days (1–365) *</label>
+                          <label className="block text-[11px] text-zinc-400 mb-1">Extension days (1–365) *</label>
                           <input
                             type="number"
                             min="1"
@@ -652,7 +650,7 @@ export default function SubscriptionsView({
                         </div>
                       )}
                       <div>
-                        <label className="block text-[11px] text-zinc-400 mb-1">Mandatory Audit Reason *</label>
+                        <label className="block text-[11px] text-zinc-400 mb-1">Reason (required)</label>
                         <input
                           type="text"
                           required
@@ -684,7 +682,7 @@ export default function SubscriptionsView({
                 <div className="font-semibold text-zinc-200 mb-1.5">Linked Payments ({linkedPayments.length})</div>
                 {linkedPayments.length === 0 ? (
                   <div className="p-3 rounded border border-zinc-800 bg-zinc-950/40 text-zinc-500">
-                    No Razorpay payment records associated with this institute.
+                    No payments for this institute.
                   </div>
                 ) : (
                   <div className="rounded border border-zinc-800 overflow-hidden">
@@ -705,7 +703,7 @@ export default function SubscriptionsView({
                             <td className="py-1.5 px-3 text-zinc-400">{lp.paymentId || '—'}</td>
                             <td className="py-1.5 px-3 text-zinc-200">{lp.amount} {lp.currency}</td>
                             <td className="py-1.5 px-3">{getStatusBadge(lp.status)}</td>
-                            <td className="py-1.5 px-3 text-zinc-400">{fmtDate(lp.createdAt)}</td>
+                            <td className="py-1.5 px-3 text-zinc-400">{formatDate(lp.createdAt)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -722,7 +720,7 @@ export default function SubscriptionsView({
       <DetailsDialog
         isOpen={Boolean(selectedPayment)}
         onClose={closeAll}
-        title={selectedPayment ? `Payment — ${selectedPayment.orderId || selectedPayment.paymentId}` : 'Payment Details'}
+        title={selectedPayment ? `Payment — ${selectedPayment.orderId || selectedPayment.paymentId}` : 'Payment details'}
         subtitle={selectedPayment ? `Institute: ${selectedPayment.instituteId || '—'}` : ''}
         footer={
           <button type="button" onClick={closeAll} className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-200">
@@ -740,8 +738,8 @@ export default function SubscriptionsView({
               <div><span className="text-zinc-500">Payment ID:</span> {selectedPayment.paymentId || 'Pending'}</div>
               <div><span className="text-zinc-500">Amount:</span> {selectedPayment.amount} {selectedPayment.currency}</div>
               <div><span className="text-zinc-500">Status:</span> {selectedPayment.status}</div>
-              <div><span className="text-zinc-500">Webhook Processed:</span> {selectedPayment.webhookProcessed ? 'Yes' : 'No'}</div>
-              <div><span className="text-zinc-500">Refund Status:</span> {selectedPayment.refundStatus || 'none'}</div>
+              <div><span className="text-zinc-500">Webhook processed:</span> {selectedPayment.webhookProcessed ? 'Yes' : 'No'}</div>
+              <div><span className="text-zinc-500">Refund status:</span> {selectedPayment.refundStatus || 'none'}</div>
               {selectedPayment.failureReason && (
                 <div className="col-span-2 text-red-300">Failure: {selectedPayment.failureReason}</div>
               )}
@@ -749,9 +747,9 @@ export default function SubscriptionsView({
 
             {canSuper && (
               <form onSubmit={handleReconcileSubmit} className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2.5">
-                <div className="font-semibold text-zinc-200">Reconciliation & Investigation Log</div>
+                <div className="font-semibold text-zinc-200">Reconciliation note</div>
                 <p className="text-[11px] text-zinc-400">
-                  Logs an audited investigation note. Refunds and payment settlements require Razorpay provider confirmation and are never fabricated.
+                  Records an audited note. Refunds require Razorpay confirmation.
                 </p>
                 <input
                   type="text"
@@ -767,7 +765,7 @@ export default function SubscriptionsView({
                     disabled={submitting}
                     className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
                   >
-                    {submitting ? 'Logging...' : 'Log Reconciliation Note'}
+                    {submitting ? 'Saving...' : 'Save note'}
                   </button>
                 </div>
               </form>

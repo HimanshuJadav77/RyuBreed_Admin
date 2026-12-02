@@ -101,9 +101,9 @@ export default function AdminsView({
     <div className="space-y-5 max-w-7xl">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
         <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Admin users</h1>
+          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Admins</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Manage administrator accounts, roles, and access status. Super Admin only.
+            Administrator accounts, roles, and access status.
           </p>
         </div>
         <button
@@ -149,7 +149,7 @@ export default function AdminsView({
               ) : admins.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-zinc-500">
-                    No Firestore admin records found.
+                    No administrators found.
                   </td>
                 </tr>
               ) : (
@@ -220,8 +220,7 @@ export default function AdminsView({
       <Modal
         isOpen={modalMode === 'create' || modalMode === 'edit'}
         onClose={closeModal}
-        title={modalMode === 'create' ? 'Add Administrator' : 'Edit Administrator'}
-        description="Assign server-enforced administrative role and access state."
+        title={modalMode === 'create' ? 'Add admin' : 'Edit admin'}
       >
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           {localError && (
@@ -290,7 +289,7 @@ export default function AdminsView({
                 checked={active}
                 onChange={(e) => setActive(e.target.checked)}
               />
-              <span>Account Active</span>
+              <span>Active</span>
             </label>
           )}
 
@@ -307,7 +306,7 @@ export default function AdminsView({
               disabled={submitting}
               className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
             >
-              {submitting ? 'Saving...' : modalMode === 'create' ? 'Save Admin' : 'Update Admin'}
+              {submitting ? 'Saving...' : modalMode === 'create' ? 'Add admin' : 'Save changes'}
             </button>
           </div>
         </form>
@@ -317,8 +316,8 @@ export default function AdminsView({
       <Modal
         isOpen={modalMode === 'revoke' && Boolean(selected)}
         onClose={closeModal}
-        title="Revoke Administrator Access"
-        description="This immediately disables dashboard access and revokes active refresh tokens."
+        title="Revoke admin access"
+        description="Immediately disables dashboard access and revokes active refresh tokens."
       >
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           {localError && (

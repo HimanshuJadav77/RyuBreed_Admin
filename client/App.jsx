@@ -126,12 +126,22 @@ export default function App() {
           setMonitoringData(monJson.monitoring || null);
         }
       } else if (tab === 'institutes') {
-        const [instRes, plansRes, featRes] = await Promise.all([
+        const [instRes, plansRes, featRes, subRes, payRes, trialRes] = await Promise.all([
           fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
           fetch('/api/plans', { headers: { Accept: 'application/json' } }),
           fetch('/api/features', { headers: { Accept: 'application/json' } }),
+          fetch('/api/subscriptions', { headers: { Accept: 'application/json' } }),
+          fetch('/api/payments', { headers: { Accept: 'application/json' } }),
+          fetch('/api/trials', { headers: { Accept: 'application/json' } }),
         ]);
-        if (instRes.status === 401 || plansRes.status === 401 || featRes.status === 401) {
+        if (
+          instRes.status === 401 ||
+          plansRes.status === 401 ||
+          featRes.status === 401 ||
+          subRes.status === 401 ||
+          payRes.status === 401 ||
+          trialRes.status === 401
+        ) {
           await checkSession();
           return;
         }
@@ -149,6 +159,18 @@ export default function App() {
           if (Array.isArray(fJson.alwaysAccessibleRoutes)) {
             setAlwaysAccessibleRoutes(fJson.alwaysAccessibleRoutes);
           }
+        }
+        if (subRes.ok) {
+          const subJson = await subRes.json();
+          setSubscriptions(subJson.subscriptions || []);
+        }
+        if (payRes.ok) {
+          const payJson = await payRes.json();
+          setPayments(payJson.payments || []);
+        }
+        if (trialRes.ok) {
+          const trialJson = await trialRes.json();
+          setTrials(trialJson.trials || []);
         }
       } else if (tab === 'subscriptions') {
         const [subRes, plansRes, payRes, trialRes, instRes] = await Promise.all([
@@ -465,7 +487,8 @@ export default function App() {
           onCloseMobile={() => setMobileMenuOpen(false)}
         />
 
-        <main className="flex-1 p-4 md:p-8 max-w-7xl mx-auto w-full overflow-y-auto">
+        <main className="admin-canvas flex-1 p-4 md:p-8 max-w-7xl mx-auto w-full overflow-y-auto scroll-smooth">
+          <div key={currentTab} className="admin-page">
           {currentTab === 'dashboard' && (
             <DashboardView
               data={dashboardData}
@@ -481,6 +504,9 @@ export default function App() {
               institutes={institutes}
               plans={plans}
               features={features}
+              subscriptions={subscriptions}
+              payments={payments}
+              trials={trials}
               user={session.user}
               onRefresh={() => loadTabData('institutes')}
               onAction={handleAction}
@@ -596,6 +622,7 @@ export default function App() {
                 successMsg={successMsg}
               />
             )}
+          </div>
         </main>
       </div>
     </div>
