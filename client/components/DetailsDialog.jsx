@@ -22,13 +22,13 @@ export default function DetailsDialog({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center p-4">
       <div onClick={onClose} className="fixed inset-0 bg-black/75 backdrop-blur-sm animate-in" />
 
       <div
         role="dialog"
         aria-modal="true"
-        className="relative w-full max-w-3xl bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl flex flex-col max-h-[88vh] z-10 animate-in"
+        className="relative w-full max-w-3xl bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl my-auto max-h-[90vh] flex flex-col z-10 animate-in"
       >
         <div className="flex items-start justify-between px-6 py-4 border-b border-zinc-800">
           <div>
@@ -58,4 +58,3 @@ export default function DetailsDialog({
     </div>
   );
 }
-

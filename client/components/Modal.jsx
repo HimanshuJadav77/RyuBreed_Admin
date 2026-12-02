@@ -15,7 +15,7 @@ export default function Modal({ isOpen, onClose, title, description, children })
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center p-4">
       {/* Backdrop */}
       <div
         onClick={onClose}
@@ -40,9 +40,8 @@ export default function Modal({ isOpen, onClose, title, description, children })
           </button>
         </div>
 
-        <div>{children}</div>
+        <div className="flex flex-col sm:flex-row">{children}</div>
       </div>
     </div>
   );
 }
-

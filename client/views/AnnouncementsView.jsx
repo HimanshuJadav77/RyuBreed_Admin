@@ -15,6 +15,7 @@ import {
   Monitor,
   Clock3,
   RotateCw,
+  Calendar,
 } from 'lucide-react';
 
 const TARGET_LABELS = {
@@ -63,6 +64,23 @@ function windowLabel(ann) {
   return `Until ${formatDateTime(ann.endsAt)}`;
 }
 
+const SEND_MODES = {
+  immediate: 'Send Immediately (FCM)',
+  scheduled: 'Schedule (Start/End)',
+};
+
+function sendModeLabel(mode) {
+  return SEND_MODES[mode] || 'Send Immediately (FCM)';
+}
+
+function isScheduledMode(ann) {
+  return ann.status === 'scheduled' || !!(ann.startsAt || ann.endsAt);
+}
+
+function isImmediateMode(ann) {
+  return ann.status === 'published' && !ann.startsAt && !ann.endsAt;
+}
+
 export default function AnnouncementsView({
   announcements = [],
   institutes = [],
@@ -91,6 +109,7 @@ export default function AnnouncementsView({
   const [status, setStatus] = useState('draft');
   const [isActive, setIsActive] = useState(true);
   const [dismissible, setDismissible] = useState(true);
+  const [sendMode, setSendMode] = useState('immediate');
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
   const [resendPush, setResendPush] = useState(false);
@@ -143,6 +162,7 @@ export default function AnnouncementsView({
     setTargetPlanIds([]);
     setExpiringWithinDays(7);
     setDeliveryChannel('both');
+    setSendMode('immediate');
     setStatus('draft');
     setIsActive(true);
     setDismissible(true);
@@ -165,11 +185,22 @@ export default function AnnouncementsView({
     setTargetPlanIds(Array.isArray(ann.targetPlanIds) ? ann.targetPlanIds : []);
     setExpiringWithinDays(ann.expiringWithinDays || 7);
     setDeliveryChannel(ann.deliveryChannel || 'in_app');
-    setStatus(ann.status || 'draft');
-    setIsActive(ann.isActive !== false);
-    setDismissible(ann.dismissible !== false);
+    
+    // NEW: Set send mode based on announcement state
+    if (isImmediateMode(ann)) {
+      setSendMode('immediate');
+      setStatus('published');
+    } else if (isScheduledMode(ann)) {
+      setSendMode('scheduled');
+      setStatus('scheduled');
+    } else {
+      setSendMode('immediate');
+      setStatus('draft');
+    }
+    
     setStartsAt(ann.startsAt ? ann.startsAt.slice(0, 16) : '');
     setEndsAt(ann.endsAt ? ann.endsAt.slice(0, 16) : '');
+    setDismissible(ann.dismissible !== false);
     setResendPush(false);
     setAudiencePreview(null);
     setLocalError(null);
@@ -240,7 +271,7 @@ export default function AnnouncementsView({
       setLocalError('Select at least one target institute.');
       return;
     }
-    if (status === 'scheduled' && !startsAt) {
+    if (sendMode === 'scheduled' && !startsAt) {
       setLocalError('Choose a start time for scheduled announcements.');
       return;
     }
@@ -273,6 +304,7 @@ export default function AnnouncementsView({
         isActive,
         dismissible,
         resendPush,
+        sendMode,
         startsAt: startsAt ? new Date(startsAt).toISOString() : null,
         endsAt: endsAt ? new Date(endsAt).toISOString() : null,
       });
@@ -386,12 +418,38 @@ export default function AnnouncementsView({
       label: 'Schedule',
       sortable: true,
       sortValue: (a) => a.startsAt || a.createdAt || '',
-      render: (a) => (
-        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
-          <Clock3 size={11} className="text-zinc-600" />
-          {windowLabel(a)}
-        </span>
-      ),
+      render: (a) => {
+        // Show the send mode indicator
+        const mode = a.sendMode || 'immediate';
+        const modeLabel = sendModeLabel(mode);
+        
+        if (isScheduledMode(a) && a.startsAt) {
+          return (
+            <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
+              <Calendar size={11} className="text-zinc-600" />
+              {formatDateTime(a.startsAt)} → {formatDateTime(a.endsAt || a.createdAt)}
+              <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
+                <Calendar size={11} className="text-zinc-600" />
+                {modeLabel}
+              </span>
+            </span>
+          );
+        }
+        if (isImmediateMode(a)) {
+          return (
+            <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
+              <Smartphone size={11} className="text-indigo-400" />
+              {modeLabel}
+            </span>
+          );
+        }
+        return (
+          <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
+            <Calendar size={11} className="text-zinc-600" />
+            {modeLabel}
+          </span>
+        );
+      },
     },
     {
       key: 'actions',
@@ -428,17 +486,6 @@ export default function AnnouncementsView({
           <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
             Target institutes, plans, or subscriptions nearing expiry. Deliver in-app, push, or both.
           </p>
-          <div className="flex flex-wrap items-center gap-2 mt-2.5 text-[10px] font-mono text-zinc-500">
-            <span className="px-2 py-0.5 rounded-full border border-emerald-800/40 bg-emerald-950/30 text-emerald-400">
-              {summary.live} live
-            </span>
-            <span className="px-2 py-0.5 rounded-full border border-indigo-800/40 bg-indigo-950/30 text-indigo-300">
-              {summary.pushEnabled} push-enabled
-            </span>
-            <span className="px-2 py-0.5 rounded-full border border-zinc-800 bg-zinc-900/60">
-              {summary.scheduled} scheduled
-            </span>
-          </div>
         </div>
         {canPublish && (
           <button
@@ -610,42 +657,38 @@ export default function AnnouncementsView({
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block font-medium text-zinc-300">Delivery</label>
-              <span className="hidden sm:inline text-[10px] text-zinc-500 text-right ml-3">
-                {DELIVERY_OPTIONS.find((o) => o.value === deliveryChannel)?.hint}
-              </span>
-            </div>
-            <div role="group" aria-label="Delivery channel" className="grid grid-cols-3 gap-1.5 p-1 rounded-lg border border-zinc-800 bg-zinc-950">
-              {DELIVERY_OPTIONS.map((opt) => {
-                const Icon = opt.icon;
-                const selected = deliveryChannel === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    disabled={!canPublish}
-                    aria-pressed={selected}
-                    onClick={() => setDeliveryChannel(opt.value)}
-                    className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-2 text-[11px] font-medium transition-all duration-200 disabled:opacity-50 ${
-                      selected
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
-                    }`}
-                  >
-                    <Icon size={13} />
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-            {pushSelected && (
-              <p className="mt-1.5 text-[10px] text-zinc-500 leading-relaxed">
-                Sent on publish. Scheduled announcements go out when the hourly worker reaches the start time.
-              </p>
-            )}
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="block font-medium text-zinc-300">Delivery</label>
+            <span className="hidden sm:inline text-[10px] text-zinc-500 text-right ml-3">
+              {DELIVERY_OPTIONS.find((o) => o.value === deliveryChannel)?.hint}
+            </span>
           </div>
+          <div role="group" aria-label="Delivery channel" className="grid grid-cols-3 gap-1.5 p-1 rounded-lg border border-zinc-800 bg-zinc-950">
+            {DELIVERY_OPTIONS.map((opt) => {
+              const Icon = opt.icon;
+              const selected = deliveryChannel === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  disabled={!canPublish}
+                  aria-pressed={selected}
+                  onClick={() => setDeliveryChannel(opt.value)}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-2 text-[11px] font-medium transition-all duration-200 disabled:opacity-50 ${
+                    selected ? 'bg-indigo-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
+                  }`}
+                >
+                  <Icon size={13} />
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+          {pushSelected && (
+            <p className="mt-1.5 text-[10px] text-zinc-500 leading-relaxed">
+              Sent on publish. Scheduled announcements go out when the hourly worker reaches the start time.
+            </p>
+          )}
 
           <div className="flex flex-wrap gap-6 py-1">
             <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
@@ -666,18 +709,33 @@ export default function AnnouncementsView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-zinc-300 mb-1">Starts (optional)</label>
-              <input type="datetime-local" disabled={!canPublish} value={startsAt} onChange={(e) => setStartsAt(e.target.value)} className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-indigo-500/70 transition" />
+              <label className="block font-medium text-zinc-300 mb-1">Send Mode</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  value="immediate"
+                  onClick={() => setSendMode('immediate')}
+                  className={`px-3 py-1.5 rounded border border-zinc-800 ${sendMode === 'immediate' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200 bg-zinc-900/50'}`}
+                >
+                  Send Immediately (FCM)
+                </button>
+                <button
+                  type="button"
+                  value="scheduled"
+                  onClick={() => setSendMode('scheduled')}
+                  className={`px-3 py-1.5 rounded border border-zinc-800 ${sendMode === 'scheduled' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200 bg-zinc-900/50'}`}
+                >
+                  Schedule (Start/End)
+                </button>
+              </div>
+              {sendMode === 'scheduled' && (
+                <p className="mt-2 text-[10px] text-zinc-500">
+                  Announcement will be sent when the hourly worker reaches the start time.
+                </p>
+              )}
             </div>
             <div>
-              <label className="block font-medium text-zinc-300 mb-1">Expires (optional)</label>
-              <input type="datetime-local" disabled={!canPublish} value={endsAt} onChange={(e) => setEndsAt(e.target.value)} className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-indigo-500/70 transition" />
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label className="block font-medium text-zinc-300">Audience</label>
+              <label className="block font-medium text-zinc-300 mb-1">Audience</label>
               <button
                 type="button"
                 onClick={handlePreviewAudience}
@@ -779,6 +837,26 @@ export default function AnnouncementsView({
                 )}
               </div>
             )}
+
+            {editing?.id && pushSelected && (
+              <div className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="inline-flex items-center gap-1.5">
+                  <Bell size={11} className="text-indigo-400" />
+                  Last push: <StatusBadge status={editing.pushStatus} tone={PUSH_TONES[editing.pushStatus] || 'neutral'}>{pushLabel(editing.pushStatus)}</StatusBadge>
+                </span>
+                <span>Recipients: {editing.pushRecipients || 0}</span>
+                <span>Devices: {editing.pushDeviceCount || 0}</span>
+                <span>Delivered: {editing.pushDelivered || 0}</span>
+                {editing.pushFailed > 0 && <span className="text-amber-400">Failed: {editing.pushFailed}</span>}
+                {editing.pushSentAt && <span>Sent: {formatDateTime(editing.pushSentAt)}</span>}
+              </div>
+            )}
+
+            {editing?.id && !pushSelected && (
+              <div className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>In-app delivery only</span>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -833,6 +911,12 @@ export default function AnnouncementsView({
               <span>Delivered: {editing.pushDelivered || 0}</span>
               {editing.pushFailed > 0 && <span className="text-amber-400">Failed: {editing.pushFailed}</span>}
               {editing.pushSentAt && <span>Sent: {formatDateTime(editing.pushSentAt)}</span>}
+            </div>
+          )}
+
+          {editing?.id && !pushSelected && (
+            <div className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>In-app delivery only</span>
             </div>
           )}
         </form>

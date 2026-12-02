@@ -2,11 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { Search, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const STATUS_TONES = {
-  success: 'bg-emerald-950/60 text-emerald-400 border-emerald-800/40',
-  info: 'bg-sky-950/60 text-sky-400 border-sky-800/40',
-  warning: 'bg-amber-950/60 text-amber-400 border-amber-800/40',
-  danger: 'bg-red-950/60 text-red-400 border-red-800/40',
-  neutral: 'bg-zinc-800 text-zinc-400 border-zinc-700',
+  // Zinc-based tones automatically invert via html color-scheme in index.css
+  neutral: 'bg-zinc-800/60 text-zinc-300 border-zinc-600/40',
+  // Emerald (success) - use base emerald that adapts with theme
+  success: 'bg-emerald-600/50 text-emerald-500 border-emerald-400/30',
+  // Sky (info) - use base sky that adapts with theme
+  info: 'bg-sky-500/50 text-sky-400 border-sky-300/30',
+  // Amber (warning) - use base amber that adapts with theme
+  warning: 'bg-amber-500/50 text-amber-400 border-amber-300/30',
+  // Danger (danger) - use base red that adapts with theme
+  danger: 'bg-red-500/50 text-red-400 border-red-300/30',
 };
 
 export function statusTone(status) {
