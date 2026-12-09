@@ -202,11 +202,8 @@ export const DataTransferController = {
     );
 
     const stream = fs.createReadStream(job.filePath);
-    const cleanup = () => cleanupExportJobFile(job.jobId);
-    res.on('finish', cleanup);
-    res.on('close', cleanup);
     stream.on('error', (err) => {
-      cleanup();
+      cleanupExportJobFile(job.jobId);
       if (!res.headersSent) {
         res.status(500).json({ success: false, error: err.message });
       }

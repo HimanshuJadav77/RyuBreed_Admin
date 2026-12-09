@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import DataTable, { StatusBadge } from '../components/DataTable.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { isSuperAdmin } from '../utils/rbac.js';
-import { Check, AlertTriangle, Plus, Copy, Edit3, Eye, Archive, Power, Lock } from 'lucide-react';
+import { ArrowLeft, Check, AlertTriangle, Plus, Copy, Edit3, Eye, Archive, Power, Lock } from 'lucide-react';
 
 const SCREEN_KEYS = [
   { key: 'dashboard', label: 'Dashboard' },
@@ -433,100 +433,124 @@ export default function PlansView({
     },
   ];
 
+  const isInlineEditor = modalMode === 'create' || modalMode === 'edit';
+  const isInlineView = modalMode === 'view' && Boolean(selectedPlan);
+  const isInlineScreen = isInlineEditor || isInlineView;
+
   return (
     <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Plans</h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Subscription catalog, quotas, and feature access. One-time 7-day trial; no free plan.
-          </p>
-        </div>
-        {canManagePlans && (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white"
-          >
-            <Plus size={14} />
-            <span>Create plan</span>
-          </button>
-        )}
-      </div>
+      {!isInlineScreen && (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
+            <div>
+              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Plans</h1>
+              <p className="text-xs text-zinc-400 mt-1">
+                Subscription catalog, quotas, and feature access. One-time 7-day trial; no free plan.
+              </p>
+            </div>
+            {canManagePlans && (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white"
+              >
+                <Plus size={14} />
+                <span>Create plan</span>
+              </button>
+            )}
+          </div>
 
-      {!canManagePlans && (
-        <div className="flex items-center gap-2 p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-xs text-zinc-400">
-          <Lock size={14} className="text-zinc-500 shrink-0" />
-          <span>Read-only catalog view. Only Super Admin can create, modify, activate, or archive plans.</span>
-        </div>
+          {!canManagePlans && (
+            <div className="flex items-center gap-2 p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-xs text-zinc-400">
+              <Lock size={14} className="text-zinc-500 shrink-0" />
+              <span>Read-only catalog view. Only Super Admin can create, modify, activate, or archive plans.</span>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="p-3 rounded-lg border border-emerald-800/50 bg-emerald-950/30 text-emerald-300 text-xs flex items-center gap-2">
+              <Check size={14} />
+              <span>{successMsg}</span>
+            </div>
+          )}
+          {error && (
+            <div className="p-3 rounded-lg border border-red-800/50 bg-red-950/30 text-red-300 text-xs flex items-center gap-2">
+              <AlertTriangle size={14} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <DataTable
+            rows={visiblePlans}
+            columns={columns}
+            rowKey={(p) => p.id}
+            searchPlaceholder="Search plans by ID, name, or description..."
+            searchFields={['id', 'name', 'description']}
+            filters={[
+              {
+                id: 'planStatus',
+                label: 'Plan status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: [
+                  { value: 'active_or_inactive', label: 'Active & Inactive' },
+                  { value: 'active', label: 'Active only' },
+                  { value: 'inactive', label: 'Inactive only' },
+                  { value: 'archived', label: 'Archived' },
+                  { value: 'all', label: 'All plans' },
+                ],
+              },
+            ]}
+            loading={loading}
+            emptyMessage="No subscription plans match the selected filter."
+            pageSize={15}
+            onRowClick={openView}
+          />
+        </>
       )}
 
-      {successMsg && (
-        <div className="p-3 rounded-lg border border-emerald-800/50 bg-emerald-950/30 text-emerald-300 text-xs flex items-center gap-2">
-          <Check size={14} />
-          <span>{successMsg}</span>
-        </div>
-      )}
-      {error && (
-        <div className="p-3 rounded-lg border border-red-800/50 bg-red-950/30 text-red-300 text-xs flex items-center gap-2">
-          <AlertTriangle size={14} />
-          <span>{error}</span>
-        </div>
-      )}
+      {/* Inline Full-Page Screen: Create / Edit Plan */}
+      {isInlineEditor && (
+        <div className="space-y-5 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div className="flex items-start gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
+              >
+                <ArrowLeft size={14} />
+                Back
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
+                  {modalMode === 'create' ? 'Create plan' : `Edit plan — ${selectedPlan?.name || ''}`}
+                </h1>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Pricing, quotas, and access permissions.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="plan-editor-form"
+                disabled={submitting}
+                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
+              >
+                {submitting ? 'Saving...' : modalMode === 'create' ? 'Create plan' : 'Save plan'}
+              </button>
+            </div>
+          </div>
 
-      <DataTable
-        rows={visiblePlans}
-        columns={columns}
-        rowKey={(p) => p.id}
-        searchPlaceholder="Search plans by ID, name, or description..."
-        searchFields={['id', 'name', 'description']}
-        filters={[
-          {
-            id: 'planStatus',
-            label: 'Plan status',
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { value: 'active_or_inactive', label: 'Active & Inactive' },
-              { value: 'active', label: 'Active only' },
-              { value: 'inactive', label: 'Inactive only' },
-              { value: 'archived', label: 'Archived' },
-              { value: 'all', label: 'All plans' },
-            ],
-          },
-        ]}
-        loading={loading}
-        emptyMessage="No subscription plans match the selected filter."
-        pageSize={15}
-        onRowClick={openView}
-      />
-
-      {/* DetailsDialog: Create / Edit Plan */}
-      <DetailsDialog
-        isOpen={modalMode === 'create' || modalMode === 'edit'}
-        onClose={closeModal}
-        title={modalMode === 'create' ? 'Create plan' : `Edit plan — ${selectedPlan?.name || ''}`}
-        subtitle="Pricing, quotas, and access permissions."
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={closeModal}
-              className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="plan-editor-form"
-              disabled={submitting}
-              className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
-            >
-              {submitting ? 'Saving...' : modalMode === 'create' ? 'Create plan' : 'Save plan'}
-            </button>
-          </>
-        }
-      >
+          <div className="p-5 rounded-xl border border-zinc-800 bg-zinc-900/40">
         <form id="plan-editor-form" onSubmit={handleSavePlan} className="space-y-4">
           {localError && (
             <div className="p-2.5 rounded-lg border border-red-800/50 bg-red-950/40 text-red-300 text-xs">
@@ -847,38 +871,58 @@ export default function PlansView({
             )}
           </div>
         </form>
-      </DetailsDialog>
+          </div>
+        </div>
+      )}
 
-      {/* DetailsDialog: View Plan */}
-      <DetailsDialog
-        isOpen={modalMode === 'view' && Boolean(selectedPlan)}
-        onClose={closeModal}
-        title={selectedPlan ? `${selectedPlan.name}` : 'Plan Details'}
-        subtitle={selectedPlan ? `ID: ${selectedPlan.id} • Version v${selectedPlan.version || 1}` : ''}
-        footer={
-          <button
-            type="button"
-            onClick={closeModal}
-            className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200"
-          >
-            Close
-          </button>
-        }
-      >
-        {selectedPlan && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 font-mono">
-              <div><span className="text-zinc-500">Price:</span> {selectedPlan.currencySymbol || '₹'}{selectedPlan.price ?? selectedPlan.priceINR}</div>
-              <div><span className="text-zinc-500">Annual:</span> {selectedPlan.currencySymbol || '₹'}{selectedPlan.annualPrice ?? selectedPlan.annualPriceINR}</div>
-              <div><span className="text-zinc-500">Duration:</span> {selectedPlan.durationDays} days</div>
-              <div><span className="text-zinc-500">Currency:</span> {selectedPlan.currency || 'INR'}</div>
+      {/* Inline Full-Page Screen: View Plan */}
+      {isInlineView && (
+        <div className="space-y-5 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div className="flex items-start gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
+              >
+                <ArrowLeft size={14} />
+                Back
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
+                  {selectedPlan.name}
+                </h1>
+                <p className="text-xs text-zinc-400 mt-0.5 font-mono">
+                  ID: {selectedPlan.id} • Version v{selectedPlan.version || 1}
+                </p>
+              </div>
             </div>
 
-            <div>
-              <div className="font-semibold text-zinc-200 mb-1.5">Screen Permissions</div>
-              <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+            {canManagePlans && (
+              <button
+                type="button"
+                onClick={() => openEdit(selectedPlan)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shrink-0"
+              >
+                <Edit3 size={13} />
+                Edit plan
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-lg border border-zinc-800 bg-zinc-950/60 font-mono">
+            <div><span className="text-zinc-500">Price:</span> {selectedPlan.currencySymbol || '₹'}{selectedPlan.price ?? selectedPlan.priceINR}</div>
+            <div><span className="text-zinc-500">Annual:</span> {selectedPlan.currencySymbol || '₹'}{selectedPlan.annualPrice ?? selectedPlan.annualPriceINR}</div>
+            <div><span className="text-zinc-500">Duration:</span> {selectedPlan.durationDays} days</div>
+            <div><span className="text-zinc-500">Currency:</span> {selectedPlan.currency || 'INR'}</div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-950/40">
+              <div className="font-semibold text-zinc-200 mb-2.5">Screen Permissions</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px]">
                 {SCREEN_KEYS.map((s) => (
-                  <div key={s.key} className="flex justify-between px-2 py-1 rounded bg-zinc-950 border border-zinc-800/60">
+                  <div key={s.key} className="flex justify-between px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800/60">
                     <span className="text-zinc-400">{s.label}</span>
                     <span className="text-zinc-200">{selectedPlan.screenPermissions?.[s.key] || 'full'}</span>
                   </div>
@@ -886,11 +930,11 @@ export default function PlansView({
               </div>
             </div>
 
-            <div>
-              <div className="font-semibold text-zinc-200 mb-1.5">Feature Permissions</div>
-              <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+            <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-950/40">
+              <div className="font-semibold text-zinc-200 mb-2.5">Feature Permissions</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px]">
                 {FEATURE_KEYS.map((f) => (
-                  <div key={f.key} className="flex justify-between px-2 py-1 rounded bg-zinc-950 border border-zinc-800/60">
+                  <div key={f.key} className="flex justify-between px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800/60">
                     <span className="text-zinc-400">{f.label}</span>
                     <span className="text-zinc-200">{selectedPlan.featurePermissions?.[f.key] || 'full'}</span>
                   </div>
@@ -898,8 +942,8 @@ export default function PlansView({
               </div>
             </div>
           </div>
-        )}
-      </DetailsDialog>
+        </div>
+      )}
 
       {/* DetailsDialog: Confirm Activate/Deactivate/Archive */}
       <DetailsDialog

@@ -146,15 +146,7 @@ export async function runExportJobSync({
     useSharedStrings: false,
   });
 
-  const metaSheet = workbook.addWorksheet('Metadata');
-  metaSheet.addRow(['Key', 'Value']).commit();
-  metaSheet.addRow(['schemaVersion', EXCEL_SCHEMA_VERSION]).commit();
-  metaSheet.addRow(['exportedAt', new Date().toISOString()]).commit();
-  metaSheet.addRow(['scope', sanitizeExcelCell(scope)]).commit();
-  metaSheet.addRow(['categories', sanitizeExcelCell(validCategories.join(', '))]).commit();
-  metaSheet.commit();
-
-  // Create shared worksheets (never one sheet per institute)
+  // Create shared data worksheets first so Excel opens directly on data (Metadata goes last)
   const sheets = {};
   const rowCounts = {};
   for (const cat of validCategories) {
@@ -275,24 +267,34 @@ export async function runExportJobSync({
         }
       }
 
-      const subcollectionCats = [
-        'Attendance',
-        'FeeStructures',
-        'FeePayments',
-        'Homework',
-        'Tests',
-        'StudyMaterials',
-        'LessonPlans',
-      ];
-      for (const cat of subcollectionCats) {
+      const subcollectionAliases = {
+        Attendance: ['attendanceRecords', 'attendance'],
+        FeeStructures: ['feeStructures'],
+        FeePayments: ['feePayments', 'fees'],
+        Homework: ['homeworks'],
+        Tests: ['tests'],
+        StudyMaterials: ['studyMaterials'],
+        LessonPlans: ['lessonPlans'],
+      };
+      for (const [cat, collections] of Object.entries(subcollectionAliases)) {
         if (!sheets[cat]) continue;
         const def = WORKSHEET_DEFS[cat];
-        for await (const doc of iterateCollectionPaginated(
-          db.collection('institutes').doc(instId).collection(def.collection)
-        )) {
-          const row = { ...doc, instituteId: doc.instituteId || instId };
-          if (!matchesDateRange(row, def, fromFilter, toFilter)) continue;
-          if (!addSafeRow(cat, row)) break;
+        const seenIds = new Set();
+        for (const colName of collections) {
+          let reachedCap = false;
+          for await (const doc of iterateCollectionPaginated(
+            db.collection('institutes').doc(instId).collection(colName)
+          )) {
+            if (seenIds.has(doc.id)) continue;
+            seenIds.add(doc.id);
+            const row = { ...doc, instituteId: doc.instituteId || instId };
+            if (!matchesDateRange(row, def, fromFilter, toFilter)) continue;
+            if (!addSafeRow(cat, row)) {
+              reachedCap = true;
+              break;
+            }
+          }
+          if (reachedCap) break;
         }
       }
     }
@@ -300,6 +302,15 @@ export async function runExportJobSync({
     for (const ws of Object.values(sheets)) {
       ws.commit();
     }
+
+    const metaSheet = workbook.addWorksheet('Metadata');
+    metaSheet.addRow(['Key', 'Value']).commit();
+    metaSheet.addRow(['schemaVersion', EXCEL_SCHEMA_VERSION]).commit();
+    metaSheet.addRow(['exportedAt', new Date().toISOString()]).commit();
+    metaSheet.addRow(['scope', sanitizeExcelCell(scope)]).commit();
+    metaSheet.addRow(['categories', sanitizeExcelCell(validCategories.join(', '))]).commit();
+    metaSheet.commit();
+
     await workbook.commit();
 
     await writeAuditLog(db, {

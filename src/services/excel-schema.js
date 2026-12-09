@@ -35,6 +35,14 @@ export function isSecretFieldName(name) {
 export function sanitizeExcelCell(value) {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'object' && typeof value.toDate === 'function') {
+    try {
+      return value.toDate().toISOString();
+    } catch {
+      return '';
+    }
+  }
   const str = String(value);
   if (/^[=+\-@\t\r]/.test(str)) {
     return `'${str}`;

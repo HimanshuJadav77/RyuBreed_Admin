@@ -521,6 +521,7 @@ export default function App() {
               payments={payments}
               trials={trials}
               user={session.user}
+              csrfToken={session.csrfToken || ''}
               onRefresh={() => loadTabData('institutes')}
               onAction={handleAction}
               loading={tabLoading}

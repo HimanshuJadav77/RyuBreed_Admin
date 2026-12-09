@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download } from 'lucide-react';
+import { ArrowLeft, Download } from 'lucide-react';
 import DataTable, { StatusBadge } from '../components/DataTable.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import EntityCell from '../components/EntityCell.jsx';
@@ -187,31 +187,35 @@ export default function AuditView({ logs = [], institutes = [], admins = [], loa
     },
   ];
 
+  const isInlineLog = Boolean(selectedLog);
+
   return (
     <div className="space-y-6 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Audit log</h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Administrative, billing, backup, and data-transfer operations.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleExportFiltered}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium border border-zinc-700"
-        >
-          <Download size={14} /> Export filtered
-        </button>
-      </div>
+      {!isInlineLog && (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div>
+              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Audit log</h1>
+              <p className="text-xs text-zinc-400 mt-1">
+                Administrative, billing, backup, and data-transfer operations.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportFiltered}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium border border-zinc-700"
+            >
+              <Download size={14} /> Export filtered
+            </button>
+          </div>
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
-          {error}
-        </div>
-      )}
+          {error && (
+            <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
+              {error}
+            </div>
+          )}
 
-      {/* Filters */}
+          {/* Filters */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 bg-zinc-900/50 border border-zinc-800 rounded-lg p-3">
         <input
           type="date"
@@ -304,74 +308,97 @@ export default function AuditView({ logs = [], institutes = [], admins = [], loa
         onRowClick={(log) => setSelectedLog(log)}
         pageSize={15}
       />
+        </>
+      )}
 
-      <DetailsDialog
-        isOpen={Boolean(selectedLog)}
-        onClose={() => setSelectedLog(null)}
-        title={selectedLog?.action || 'Audit event'}
-        subtitle={selectedLog?.timestamp ? formatDateTime(selectedLog.timestamp) : ''}
-      >
-        {selectedLog && (
-          <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
-                <div className="text-zinc-500">Actor</div>
-                <div className="text-zinc-200 mt-0.5">
+      {isInlineLog && (
+        <div className="space-y-5 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div className="flex items-start gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSelectedLog(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
+              >
+                <ArrowLeft size={14} />
+                Back
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
+                  {selectedLog.action || 'Audit event'}
+                </h1>
+                <p className="text-xs text-zinc-400 mt-0.5 font-mono">
+                  {selectedLog.timestamp ? formatDateTime(selectedLog.timestamp) : '—'}
+                </p>
+              </div>
+            </div>
+            <div className="shrink-0">
+              <StatusBadge status={selectedLog.outcome || 'success'}>
+                {selectedLog.outcome || 'success'}
+              </StatusBadge>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-lg bg-zinc-950/60 border border-zinc-800">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Actor</div>
+                <div className="text-zinc-200 font-medium mt-1">
                   {selectedActor?.name || selectedActor?.email || selectedActorRaw || '—'}
                 </div>
                 {selectedActor?.uid && selectedActorRaw && (
-                  <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                  <div className="text-[10px] font-mono text-zinc-500 mt-0.5 break-all">
                     {selectedActorRaw}
                   </div>
                 )}
               </div>
-              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
-                <div className="text-zinc-500">Target institute</div>
-                <div className="text-zinc-200 mt-0.5">
+              <div className="p-3.5 rounded-lg bg-zinc-950/60 border border-zinc-800">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Target institute</div>
+                <div className="text-zinc-200 font-medium mt-1">
                   {selectedInstitute?.name || selectedInstituteId || '—'}
                 </div>
                 {selectedInstitute?.name && selectedInstituteId && (
-                  <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                  <div className="text-[10px] font-mono text-zinc-500 mt-0.5 break-all">
                     {selectedInstituteId}
                   </div>
                 )}
               </div>
-              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
-                <div className="text-zinc-500">Category / Outcome</div>
-                <div className="text-zinc-200 mt-0.5">
+              <div className="p-3.5 rounded-lg bg-zinc-950/60 border border-zinc-800">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Category / Outcome</div>
+                <div className="text-zinc-200 font-medium mt-1">
                   {selectedLog.category || 'system'} / {selectedLog.outcome || 'success'}
                 </div>
               </div>
-              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
-                <div className="text-zinc-500">Correlation / Request ID</div>
-                <div className="text-zinc-200 font-mono mt-0.5">
+              <div className="p-3.5 rounded-lg bg-zinc-950/60 border border-zinc-800">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Correlation / Request ID</div>
+                <div className="text-zinc-200 font-mono mt-1 break-all">
                   {selectedLog.correlationId || selectedLog.requestId || selectedLog.id || '—'}
                 </div>
               </div>
             </div>
-            <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
-              <div className="text-zinc-500 mb-1">Reason / Summary</div>
-              <div className="text-zinc-200">{selectedLog.reason || selectedLog.details || '—'}</div>
+            <div className="p-4 rounded-lg bg-zinc-950/60 border border-zinc-800">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono mb-1.5">Reason / Summary</div>
+              <div className="text-zinc-200 leading-relaxed">{selectedLog.reason || selectedLog.details || '—'}</div>
             </div>
             {selectedLog.oldValue && (
-              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
-                <div className="text-zinc-500 mb-1">Previous Value (Redacted)</div>
+              <div className="p-4 rounded-lg bg-zinc-950/60 border border-zinc-800">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono mb-1.5">Previous Value (Redacted)</div>
                 <pre className="text-[11px] text-zinc-300 overflow-x-auto whitespace-pre-wrap">
                   {String(selectedLog.oldValue)}
                 </pre>
               </div>
             )}
             {selectedLog.newValue && (
-              <div className="p-3 rounded bg-zinc-950 border border-zinc-800">
-                <div className="text-zinc-500 mb-1">New Value (Redacted)</div>
+              <div className="p-4 rounded-lg bg-zinc-950/60 border border-zinc-800">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono mb-1.5">New Value (Redacted)</div>
                 <pre className="text-[11px] text-zinc-300 overflow-x-auto whitespace-pre-wrap">
                   {String(selectedLog.newValue)}
                 </pre>
               </div>
             )}
           </div>
-        )}
-      </DetailsDialog>
+        </div>
+      )}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import EntityCell, { CopyId } from '../components/EntityCell.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
 import { formatDate } from '../utils/format.js';
-import { Check, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Check, AlertTriangle } from 'lucide-react';
 
 export default function SubscriptionsView({
   subscriptions = [],
@@ -166,15 +166,25 @@ export default function SubscriptionsView({
     return { title: name || tier, id: name ? tier : null, mono: !name };
   };
 
-  const instituteCell = (instituteId, extraIds = []) => {
-    const inst = instById.get(instituteId);
+  const instituteCell = (instituteId, row = null) => {
+    const inst = instById.get(instituteId) || (row?.userId ? instById.get(row.userId) : null);
+    const resolvedName =
+      inst?.name ||
+      inst?.instituteName ||
+      row?.instituteName ||
+      row?.institute?.name ||
+      row?.name ||
+      null;
+    const display = resolvedName || instituteId || '—';
     return (
-      <EntityCell
-        title={inst?.name || instituteId || '—'}
-        subtitle={[inst?.email, inst?.phone].filter(Boolean).join(' · ') || undefined}
-        id={instituteId}
-        ids={extraIds}
-      />
+      <span
+        className={`font-medium truncate block max-w-[240px] ${
+          resolvedName ? 'text-zinc-100' : 'text-zinc-400 font-mono text-xs'
+        }`}
+        title={resolvedName ? `${resolvedName} (${instituteId || ''})` : `ID: ${instituteId || '—'}`}
+      >
+        {display}
+      </span>
     );
   };
 
@@ -184,7 +194,7 @@ export default function SubscriptionsView({
       label: 'Institute',
       sortable: true,
       sortValue: (s) => instById.get(s.instituteId)?.name || s.instituteId || s.id || '',
-      render: (sub) => instituteCell(sub.instituteId, [sub.id || sub._id]),
+      render: (sub) => instituteCell(sub.instituteId, sub),
     },
     {
       key: 'status',
@@ -285,7 +295,7 @@ export default function SubscriptionsView({
       label: 'Institute',
       sortable: true,
       sortValue: (p) => instById.get(p.instituteId)?.name || p.instituteId || '',
-      render: (p) => instituteCell(p.instituteId),
+      render: (p) => instituteCell(p.instituteId, p),
     },
     {
       key: 'orderId',
@@ -352,7 +362,7 @@ export default function SubscriptionsView({
       label: 'Institute',
       sortable: true,
       sortValue: (t) => instById.get(t.instituteId)?.name || t.instituteId || '',
-      render: (t) => instituteCell(t.instituteId),
+      render: (t) => instituteCell(t.instituteId, t),
     },
     {
       key: 'status',
@@ -395,179 +405,238 @@ export default function SubscriptionsView({
     },
   ];
 
+  const isInlineSub = Boolean(selectedSub);
+  const isInlinePayment = !isInlineSub && Boolean(selectedPayment);
+  const isInlineAny = isInlineSub || isInlinePayment;
+
   return (
     <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Subscriptions</h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Plans, payments, licenses, and trials.
-          </p>
-        </div>
-      </div>
+      {!isInlineAny && (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div>
+              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Subscriptions</h1>
+              <p className="text-xs text-zinc-400 mt-1">
+                Plans, payments, licenses, and trials.
+              </p>
+            </div>
+          </div>
 
-      {successMsg && (
-        <div className="p-3 rounded-lg border border-emerald-800/50 bg-emerald-950/30 text-emerald-300 text-xs flex items-center gap-2">
-          <Check size={14} />
-          <span>{successMsg}</span>
-        </div>
+          {successMsg && (
+            <div className="p-3 rounded-lg border border-emerald-800/50 bg-emerald-950/30 text-emerald-300 text-xs flex items-center gap-2">
+              <Check size={14} />
+              <span>{successMsg}</span>
+            </div>
+          )}
+          {error && (
+            <div className="p-3 rounded-lg border border-red-800/50 bg-red-950/30 text-red-300 text-xs flex items-center gap-2">
+              <AlertTriangle size={14} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Sub-tabs */}
+          <div className="flex items-center gap-2 border-b border-zinc-800/60 pb-2">
+            {[
+              { id: 'subscriptions', label: `Subscriptions (${subscriptions.length})` },
+              { id: 'payments', label: `Payments (${payments.length})` },
+              { id: 'trials', label: `Trials (${trials.length})` },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  subTab === t.id
+                    ? 'bg-zinc-800 text-zinc-100 border border-zinc-700/60'
+                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {subTab === 'subscriptions' && (
+            <DataTable
+              rows={filteredSubs}
+              columns={subColumns}
+              rowKey={(s) => s.id || s._id}
+              searchPlaceholder="Search by institute, plan, or license key..."
+              searchFields={[
+                'id',
+                '_id',
+                'instituteId',
+                'planId',
+                'licenseKey',
+                (s) => instById.get(s.instituteId)?.name,
+                (s) => instById.get(s.instituteId)?.email,
+                (s) => planNameById.get(String(s.planId || s.planTier || '').toLowerCase()),
+              ]}
+              filters={[
+                {
+                  id: 'subStatus',
+                  label: 'Subscription status',
+                  value: statusFilter,
+                  onChange: setStatusFilter,
+                  options: [
+                    { value: 'all', label: 'All statuses' },
+                    { value: 'active', label: 'Active' },
+                    { value: 'trial', label: 'Trial' },
+                    { value: 'expired', label: 'Expired' },
+                    { value: 'cancelled', label: 'Cancelled' },
+                    { value: 'revoked', label: 'Revoked' },
+                    { value: 'pending', label: 'Pending' },
+                  ],
+                },
+              ]}
+              loading={loading}
+              emptyMessage="No subscriptions matching filter."
+              onRowClick={openSubDetails}
+            />
+          )}
+
+          {subTab === 'payments' && (
+            <DataTable
+              rows={filteredPayments}
+              columns={paymentColumns}
+              rowKey={(p) => p.id || p.orderId}
+              searchPlaceholder="Search by institute, order, or payment ID..."
+              searchFields={[
+                'orderId',
+                'paymentId',
+                'instituteId',
+                'planId',
+                (p) => instById.get(p.instituteId)?.name,
+                (p) => instById.get(p.instituteId)?.email,
+              ]}
+              filters={[
+                {
+                  id: 'payStatus',
+                  label: 'Payment status',
+                  value: paymentFilter,
+                  onChange: setPaymentFilter,
+                  options: [
+                    { value: 'all', label: 'All payments' },
+                    { value: 'verified', label: 'Verified' },
+                    { value: 'paid', label: 'Paid' },
+                    { value: 'pending', label: 'Pending' },
+                    { value: 'failed', label: 'Failed' },
+                  ],
+                },
+              ]}
+              loading={loading}
+              emptyMessage="No payment records found."
+              onRowClick={openPaymentDetails}
+            />
+          )}
+
+          {subTab === 'trials' && (
+            <DataTable
+              rows={trials}
+              columns={trialColumns}
+              rowKey={(t) => t.id || t._id || t.instituteId}
+              searchPlaceholder="Search by institute or license key..."
+              searchFields={[
+                'instituteId',
+                'id',
+                '_id',
+                'licenseKey',
+                (t) => instById.get(t.instituteId)?.name,
+                (t) => instById.get(t.instituteId)?.email,
+                (t) => planNameById.get(String(t.planId || t.planTier || '').toLowerCase()),
+              ]}
+              loading={loading}
+              emptyMessage="No trial records found."
+            />
+          )}
+        </>
       )}
-      {error && (
-        <div className="p-3 rounded-lg border border-red-800/50 bg-red-950/30 text-red-300 text-xs flex items-center gap-2">
-          <AlertTriangle size={14} />
-          <span>{error}</span>
-        </div>
-      )}
 
-      {/* Sub-tabs */}
-      <div className="flex items-center gap-2 border-b border-zinc-800/60 pb-2">
-        {[
-          { id: 'subscriptions', label: `Subscriptions (${subscriptions.length})` },
-          { id: 'payments', label: `Payments (${payments.length})` },
-          { id: 'trials', label: `Trials (${trials.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setSubTab(t.id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-              subTab === t.id
-                ? 'bg-zinc-800 text-zinc-100 border border-zinc-700/60'
-                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {subTab === 'subscriptions' && (
-        <DataTable
-          rows={filteredSubs}
-          columns={subColumns}
-          rowKey={(s) => s.id || s._id}
-          searchPlaceholder="Search by institute, plan, or license key..."
-          searchFields={[
-            'id',
-            '_id',
-            'instituteId',
-            'planId',
-            'licenseKey',
-            (s) => instById.get(s.instituteId)?.name,
-            (s) => instById.get(s.instituteId)?.email,
-            (s) => planNameById.get(String(s.planId || s.planTier || '').toLowerCase()),
-          ]}
-          filters={[
-            {
-              id: 'subStatus',
-              label: 'Subscription status',
-              value: statusFilter,
-              onChange: setStatusFilter,
-              options: [
-                { value: 'all', label: 'All statuses' },
-                { value: 'active', label: 'Active' },
-                { value: 'trial', label: 'Trial' },
-                { value: 'expired', label: 'Expired' },
-                { value: 'cancelled', label: 'Cancelled' },
-                { value: 'revoked', label: 'Revoked' },
-                { value: 'pending', label: 'Pending' },
-              ],
-            },
-          ]}
-          loading={loading}
-          emptyMessage="No subscriptions matching filter."
-          onRowClick={openSubDetails}
-        />
-      )}
-
-      {subTab === 'payments' && (
-        <DataTable
-          rows={filteredPayments}
-          columns={paymentColumns}
-          rowKey={(p) => p.id || p.orderId}
-          searchPlaceholder="Search by institute, order, or payment ID..."
-          searchFields={[
-            'orderId',
-            'paymentId',
-            'instituteId',
-            'planId',
-            (p) => instById.get(p.instituteId)?.name,
-            (p) => instById.get(p.instituteId)?.email,
-          ]}
-          filters={[
-            {
-              id: 'payStatus',
-              label: 'Payment status',
-              value: paymentFilter,
-              onChange: setPaymentFilter,
-              options: [
-                { value: 'all', label: 'All payments' },
-                { value: 'verified', label: 'Verified' },
-                { value: 'paid', label: 'Paid' },
-                { value: 'pending', label: 'Pending' },
-                { value: 'failed', label: 'Failed' },
-              ],
-            },
-          ]}
-          loading={loading}
-          emptyMessage="No payment records found."
-          onRowClick={openPaymentDetails}
-        />
-      )}
-
-      {subTab === 'trials' && (
-        <DataTable
-          rows={trials}
-          columns={trialColumns}
-          rowKey={(t) => t.id || t._id || t.instituteId}
-          searchPlaceholder="Search by institute or license key..."
-          searchFields={[
-            'instituteId',
-            'id',
-            '_id',
-            'licenseKey',
-            (t) => instById.get(t.instituteId)?.name,
-            (t) => instById.get(t.instituteId)?.email,
-            (t) => planNameById.get(String(t.planId || t.planTier || '').toLowerCase()),
-          ]}
-          loading={loading}
-          emptyMessage="No trial records found."
-        />
-      )}
-
-      {/* DetailsDialog: Subscription, License & Linked Payments */}
-      <DetailsDialog
-        isOpen={Boolean(selectedSub)}
-        onClose={closeAll}
-        title={selectedSub ? `Subscription — ${selectedSub.id || selectedSub._id}` : 'Subscription details'}
-        subtitle={selectedSub
-          ? `Institute: ${instById.get(selectedSub.instituteId)?.name || selectedSub.instituteId || '—'} · Status: ${(selectedSub.status || 'unknown').toUpperCase()}`
-          : ''}
-        footer={
-          <button type="button" onClick={closeAll} className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-200">
-            Close
-          </button>
-        }
-      >
-        {selectedSub && (() => {
-          const instId = selectedSub.instituteId || '';
+      {/* Inline Full-Page Subscription Details */}
+      {isInlineSub && (() => {
+          const instId = selectedSub.instituteId || selectedSub.userId || '';
+          const inst = instById.get(instId);
+          const instName = inst?.name || inst?.instituteName || selectedSub.instituteName || null;
+          const instEmail = inst?.email || selectedSub.instituteEmail || selectedSub.email || null;
+          const instPhone = inst?.phone || selectedSub.institutePhone || selectedSub.phone || null;
+          const instStatus = inst?.accountStatus || selectedSub.instituteAccountStatus || null;
           const linkedPayments = payments.filter((p) => p.instituteId === instId);
           const snap = selectedSub.planSnapshot;
           const isExpiredByDate = selectedSub.endAt && new Date(selectedSub.endAt).getTime() <= Date.now();
 
           return (
-            <div className="space-y-4">
+            <div className="space-y-5 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+                <div className="flex items-start gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={closeAll}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
+                  >
+                    <ArrowLeft size={14} />
+                    Back
+                  </button>
+                  <div className="min-w-0">
+                    <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
+                      {instName || instId || 'Subscription'} — Subscription Details
+                    </h1>
+                    <p className="text-xs text-zinc-400 mt-0.5 break-all font-mono">
+                      Subscription: {selectedSub.id || selectedSub._id} · Institute ID: {instId || '—'}
+                    </p>
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  {getStatusBadge(selectedSub.status)}
+                </div>
+              </div>
+
               {modalError && (
                 <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">{modalError}</div>
               )}
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 font-mono">
-                <div><span className="text-zinc-500">Plan:</span> {snap?.name || selectedSub.planId || selectedSub.planTier || '—'}</div>
-                <div><span className="text-zinc-500">Version:</span> v{snap?.version || selectedSub.planVersion || 1}</div>
-                <div><span className="text-zinc-500">Start:</span> {formatDate(selectedSub.startAt)}</div>
-                <div><span className="text-zinc-500">End:</span> {formatDate(selectedSub.endAt)}</div>
-                <div className="col-span-2"><span className="text-zinc-500">License Key:</span> {selectedSub.licenseKey || '—'}</div>
-                <div className="col-span-2"><span className="text-zinc-500">Signature:</span> Ed25519 (server-signed)</div>
+              {/* Institute & Subscription Summary Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="min-w-0 p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Institute</div>
+                  <div className="text-sm font-medium text-zinc-100 truncate">
+                    {instName || 'Unregistered / Deleted Institute'}
+                  </div>
+                  <div className="text-[11px] text-zinc-400 truncate">
+                    {instEmail || 'No email on record'}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 font-mono truncate">
+                    {instPhone ? `${instPhone} • ` : ''}{instStatus ? `Status: ${instStatus}` : `ID: ${instId || '—'}`}
+                  </div>
+                </div>
+
+                <div className="min-w-0 p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Plan & Billing</div>
+                  <div className="text-sm font-medium text-zinc-100">
+                    {snap?.name || planNameById.get(String(selectedSub.planId || selectedSub.planTier || '').toLowerCase()) || selectedSub.planId || selectedSub.planTier || '—'}
+                  </div>
+                  <div className="font-mono text-[11px] text-zinc-400">
+                    {selectedSub.planId || selectedSub.planTier || '—'} • v{snap?.version || selectedSub.planVersion || 1}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    {selectedSub.currencySymbol || '₹'}{selectedSub.amount ?? snap?.price ?? 0} {selectedSub.currency || 'INR'}
+                  </div>
+                </div>
+
+                <div className="min-w-0 p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Validity Period</div>
+                  <div className="text-zinc-200 font-medium">Start: {formatDate(selectedSub.startAt)}</div>
+                  <div className="text-zinc-200 font-medium">End: {formatDate(selectedSub.endAt)}</div>
+                  <div className="text-[11px] text-zinc-500">
+                    {isExpiredByDate ? 'Expired by date' : 'Within active period'}
+                  </div>
+                </div>
+
+                <div className="min-w-0 p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">License</div>
+                  <div className="font-mono text-[11px] text-zinc-200 break-all">{selectedSub.licenseKey || '—'}</div>
+                  <div className="text-[11px] text-zinc-500">Signature: Ed25519 (server-signed)</div>
+                </div>
               </div>
 
               {/* Revocation / Cancellation, History, Payments & Restrictions */}
@@ -754,41 +823,55 @@ export default function SubscriptionsView({
             </div>
           );
         })()}
-      </DetailsDialog>
 
-      {/* DetailsDialog: Payment Investigation & Reconciliation */}
-      <DetailsDialog
-        isOpen={Boolean(selectedPayment)}
-        onClose={closeAll}
-        title={selectedPayment ? `Payment — ${selectedPayment.orderId || selectedPayment.paymentId}` : 'Payment details'}
-        subtitle={selectedPayment
-          ? `Institute: ${instById.get(selectedPayment.instituteId)?.name || selectedPayment.instituteId || '—'}`
-          : ''}
-        footer={
-          <button type="button" onClick={closeAll} className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-200">
-            Close
-          </button>
-        }
-      >
-        {selectedPayment && (
-          <div className="space-y-4">
+      {/* Inline Full-Page Payment Investigation & Reconciliation */}
+      {isInlinePayment && (() => {
+        const payInst = instById.get(selectedPayment.instituteId);
+        return (
+          <div className="space-y-5 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+              <div className="flex items-start gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={closeAll}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
+                >
+                  <ArrowLeft size={14} />
+                  Back
+                </button>
+                <div className="min-w-0">
+                  <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
+                    {payInst?.name || selectedPayment.instituteId || 'Payment'} — Payment Details
+                  </h1>
+                  <p className="text-xs text-zinc-400 mt-0.5 font-mono break-all">
+                    Order: {selectedPayment.orderId || '—'} · Payment: {selectedPayment.paymentId || 'Pending'}
+                  </p>
+                </div>
+              </div>
+              <div className="shrink-0">
+                {getStatusBadge(selectedPayment.status)}
+              </div>
+            </div>
+
             {modalError && (
               <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">{modalError}</div>
             )}
-            <div className="grid grid-cols-2 gap-3 p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 font-mono">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-4 rounded-lg border border-zinc-800 bg-zinc-950/60 font-mono">
+              <div><span className="text-zinc-500">Institute:</span> {payInst?.name || selectedPayment.instituteId || '—'}</div>
               <div><span className="text-zinc-500">Order ID:</span> {selectedPayment.orderId || '—'}</div>
               <div><span className="text-zinc-500">Payment ID:</span> {selectedPayment.paymentId || 'Pending'}</div>
-              <div><span className="text-zinc-500">Amount:</span> {selectedPayment.amount} {selectedPayment.currency}</div>
+              <div><span className="text-zinc-500">Amount:</span> {selectedPayment.currencySymbol || '₹'}{selectedPayment.amount} {selectedPayment.currency || 'INR'}</div>
               <div><span className="text-zinc-500">Status:</span> {selectedPayment.status}</div>
               <div><span className="text-zinc-500">Webhook processed:</span> {selectedPayment.webhookProcessed ? 'Yes' : 'No'}</div>
               <div><span className="text-zinc-500">Refund status:</span> {selectedPayment.refundStatus || 'none'}</div>
               {selectedPayment.failureReason && (
-                <div className="col-span-2 text-red-300">Failure: {selectedPayment.failureReason}</div>
+                <div className="sm:col-span-2 lg:col-span-3 text-red-300">Failure: {selectedPayment.failureReason}</div>
               )}
             </div>
 
             {canSuper && (
-              <form onSubmit={handleReconcileSubmit} className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2.5">
+              <form onSubmit={handleReconcileSubmit} className="p-4 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-2.5">
                 <div className="font-semibold text-zinc-200">Reconciliation note</div>
                 <p className="text-[11px] text-zinc-400">
                   Records an audited note. Refunds require Razorpay confirmation.
@@ -813,8 +896,8 @@ export default function SubscriptionsView({
               </form>
             )}
           </div>
-        )}
-      </DetailsDialog>
+        );
+      })()}
     </div>
   );
 }

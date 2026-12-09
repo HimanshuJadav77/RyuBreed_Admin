@@ -312,6 +312,62 @@ export class AdminController {
         endAt: normalizeTimestamp(s.endAt || s.validUntil || s.endDate),
       }));
 
+      // Enrich subscriptions with institute name/email/phone from Firestore/Auth if missing
+      if (hasDirectFirestoreAccess() && subscriptions.length > 0) {
+        try {
+          const fsDb = db || getFirestore();
+          const uniqueIds = Array.from(
+            new Set(subscriptions.map((s) => s.instituteId || s.userId).filter(Boolean))
+          );
+          const instInfoMap = new Map();
+          await Promise.all(
+            uniqueIds.map(async (id) => {
+              try {
+                const instSnap = await fsDb.collection('institutes').doc(id).get();
+                if (instSnap.exists) {
+                  const d = instSnap.data() || {};
+                  instInfoMap.set(id, {
+                    name: d.name || d.instituteName || null,
+                    email: d.email || null,
+                    phone: d.phone || null,
+                    accountStatus: d.accountStatus || d.status || null,
+                  });
+                  return;
+                }
+                const userSnap = await fsDb.collection('users').doc(id).get();
+                if (userSnap.exists) {
+                  const d = userSnap.data() || {};
+                  instInfoMap.set(id, {
+                    name: d.instituteName || d.name || d.displayName || null,
+                    email: d.email || null,
+                    phone: d.phone || d.phoneNumber || null,
+                    accountStatus: d.status || null,
+                  });
+                  return;
+                }
+              } catch {
+                // Non-blocking per-id lookup
+              }
+            })
+          );
+
+          subscriptions = subscriptions.map((s) => {
+            const key = s.instituteId || s.userId;
+            const info = key ? instInfoMap.get(key) : null;
+            if (!info) return s;
+            return {
+              ...s,
+              instituteName: s.instituteName || info.name || undefined,
+              instituteEmail: s.instituteEmail || info.email || undefined,
+              institutePhone: s.institutePhone || info.phone || undefined,
+              instituteAccountStatus: s.instituteAccountStatus || info.accountStatus || undefined,
+            };
+          });
+        } catch {
+          // Non-blocking enrichment
+        }
+      }
+
       if (isJsonRequest(req)) {
         return res.json({
           success: true,
@@ -1221,11 +1277,11 @@ export class AdminController {
   // ---- Institute Data Single-Record CRUD (Phase B) ----
   // Supported entity types and their Firestore subcollection/collection names
   // aligned with src/services/excel-schema.js WORKSHEET_DEFS
-  static async _getInstituteCollection(entity) {
+  static _getInstituteCollection(entity) {
     const defs = {
       students: 'students',
       batches: 'batches',
-      staff: 'settings/staff_directory',
+      staff: 'settings',
       attendance: 'attendanceRecords',
       feeStructures: 'feeStructures',
       feePayments: 'feePayments',
@@ -1237,19 +1293,10 @@ export class AdminController {
     return defs[entity];
   }
 
-  static async _instituteDbRef(db, instituteId, entity) {
+  static _instituteDbRef(db, instituteId, entity) {
     const collection = AdminController._getInstituteCollection(entity);
     if (!collection) return null;
-    // Some entities are top-level collections scoped by instituteId,
-    // some are subcollections under institutes/{id}/
-    if (entity === 'staff') {
-      return db.collection('institutes').doc(instituteId).collection(collection);
-    }
-    if (entity === 'attendance' || entity === 'feePayments') {
-      return db.collection('institutes').doc(instituteId).collection(collection);
-    }
-    // Top-level collections but we filter by instituteId in queries
-    return db.collection(collection);
+    return db.collection('institutes').doc(instituteId).collection(collection);
   }
 
   static async getInstituteData(req, res) {
@@ -1291,48 +1338,52 @@ export class AdminController {
         return res.status(400).json({ success: false, error: 'Unknown entity type.' });
       }
 
-      // List records, scoped to instituteId where applicable
+      // List records scoped under institutes/{instituteId}/
       let docs = [];
       try {
         if (entity === 'staff') {
+          const staffDoc = await db
+            .collection('institutes')
+            .doc(instituteId)
+            .collection('settings')
+            .doc('staff_directory')
+            .get();
+          if (staffDoc.exists) {
+            const rawVal = staffDoc.data()?.value;
+            let list = [];
+            if (Array.isArray(rawVal)) list = rawVal;
+            else if (typeof rawVal === 'string') {
+              try {
+                const parsed = JSON.parse(rawVal);
+                if (Array.isArray(parsed)) list = parsed;
+              } catch {
+                list = [];
+              }
+            }
+            docs = list.map((member, idx) => ({
+              ...member,
+              id: member.id || member.staffId || `staff_${idx + 1}`,
+              instituteId,
+            }));
+          }
+        } else if (entity === 'attendance' || entity === 'feePayments') {
+          const colNames = entity === 'attendance' ? ['attendanceRecords', 'attendance'] : ['feePayments', 'fees'];
+          const seen = new Set();
+          for (const colName of colNames) {
+            const snap = await db.collection('institutes').doc(instituteId).collection(colName).get();
+            snap.forEach((doc) => {
+              if (seen.has(doc.id)) return;
+              seen.add(doc.id);
+              const d = doc.data() || {};
+              docs.push({ ...d, id: doc.id, instituteId: d.instituteId || instituteId });
+            });
+          }
+        } else {
           const snap = await collectionRef.get();
           snap.forEach((doc) => {
             const d = doc.data() || {};
-            d.id = doc.id;
-            // Filter: only return staff for this institute
-            if (d.instituteId === instituteId || d.instituteId === instituteId) {
-              docs.push(d);
-            }
+            docs.push({ ...d, id: doc.id, instituteId: d.instituteId || instituteId });
           });
-        } else if (entity === 'attendance' || entity === 'feePayments') {
-          const snap = await collectionRef.where('instituteId', '==', instituteId).get();
-          snap.forEach((doc) => {
-            const d = doc.data() || {};
-            d.id = doc.id;
-            docs.push(d);
-          });
-        } else {
-          // For top-level collections (feeStructures, homeworks, tests, studyMaterials, lessonPlans)
-          // we need to filter client-side or use a query with instituteId where possible
-          // Try direct where clause first, fall back to all records
-          try {
-            const snap = await collectionRef.where('instituteId', '==', instituteId).get();
-            snap.forEach((doc) => {
-              const d = doc.data() || {};
-              d.id = doc.id;
-              docs.push(d);
-            });
-          } catch {
-            // If query fails (e.g., field doesn't exist in doc), fetch all and filter
-            const snap = await collectionRef.limit(50).get();
-            snap.forEach((doc) => {
-              const d = doc.data() || {};
-              if (d.instituteId === instituteId) {
-                d.id = doc.id;
-                docs.push(d);
-              }
-            });
-          }
         }
       } catch (e) {
         console.error('[AdminController] getInstituteData error:', e.message);

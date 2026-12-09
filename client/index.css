@@ -113,6 +113,124 @@
   }
 }
 
+/* Light mode contrast & color adaptation for semantic badges, buttons, and alerts */
+html[data-theme="light"] .status-badge-neutral {
+  background-color: rgb(244 244 245);
+  color: rgb(63 63 70);
+  border-color: rgb(212 212 216);
+}
+
+html[data-theme="light"] .status-badge-success {
+  background-color: rgb(236 253 245);
+  color: rgb(4 120 87);
+  border-color: rgb(167 243 208);
+}
+
+html[data-theme="light"] .status-badge-info {
+  background-color: rgb(240 249 255);
+  color: rgb(3 105 161);
+  border-color: rgb(186 230 253);
+}
+
+html[data-theme="light"] .status-badge-warning {
+  background-color: rgb(255 251 235);
+  color: rgb(180 83 9);
+  border-color: rgb(253 230 138);
+}
+
+html[data-theme="light"] .status-badge-danger {
+  background-color: rgb(254 242 242);
+  color: rgb(185 28 28);
+  border-color: rgb(254 202 202);
+}
+
+/* Adapt dark-mode tinted buttons & text colors in light mode */
+html[data-theme="light"] .text-indigo-300,
+html[data-theme="light"] .text-indigo-400 {
+  color: rgb(67 56 202);
+}
+html[data-theme="light"] .bg-indigo-600\/20,
+html[data-theme="light"] .bg-indigo-500\/15,
+html[data-theme="light"] .bg-indigo-500\/10,
+html[data-theme="light"] .bg-indigo-950\/30,
+html[data-theme="light"] .bg-indigo-950\/40 {
+  background-color: rgb(238 242 255);
+}
+html[data-theme="light"] .hover\:bg-indigo-600\/30:hover,
+html[data-theme="light"] .hover\:bg-indigo-950\/60:hover {
+  background-color: rgb(224 231 255);
+}
+html[data-theme="light"] .border-indigo-700\/40,
+html[data-theme="light"] .border-indigo-800\/60,
+html[data-theme="light"] .border-indigo-500\/30,
+html[data-theme="light"] .border-indigo-500\/50 {
+  border-color: rgb(199 210 254);
+}
+
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-400 {
+  color: rgb(4 120 87);
+}
+html[data-theme="light"] .bg-emerald-950\/30,
+html[data-theme="light"] .bg-emerald-950\/40,
+html[data-theme="light"] .bg-emerald-950\/60 {
+  background-color: rgb(236 253 245);
+}
+html[data-theme="light"] .hover\:bg-emerald-950\/60:hover {
+  background-color: rgb(209 250 229);
+}
+html[data-theme="light"] .border-emerald-800\/50,
+html[data-theme="light"] .border-emerald-800\/60 {
+  border-color: rgb(167 243 208);
+}
+
+html[data-theme="light"] .text-amber-200,
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-400 {
+  color: rgb(180 83 9);
+}
+html[data-theme="light"] .bg-amber-950\/30,
+html[data-theme="light"] .bg-amber-950\/40,
+html[data-theme="light"] .bg-amber-950\/60 {
+  background-color: rgb(255 251 235);
+}
+html[data-theme="light"] .hover\:bg-amber-950\/60:hover {
+  background-color: rgb(254 243 199);
+}
+html[data-theme="light"] .border-amber-800\/50,
+html[data-theme="light"] .border-amber-800\/60,
+html[data-theme="light"] .border-amber-900\/40 {
+  border-color: rgb(253 230 138);
+}
+
+html[data-theme="light"] .text-red-200,
+html[data-theme="light"] .text-red-300,
+html[data-theme="light"] .text-red-400 {
+  color: rgb(185 28 28);
+}
+html[data-theme="light"] .bg-red-950\/30,
+html[data-theme="light"] .bg-red-950\/40,
+html[data-theme="light"] .bg-red-950\/60 {
+  background-color: rgb(254 242 242);
+}
+html[data-theme="light"] .hover\:bg-red-950\/60:hover,
+html[data-theme="light"] .hover\:bg-red-900\/50:hover,
+html[data-theme="light"] .hover\:bg-red-900\/60:hover {
+  background-color: rgb(254 226 226);
+}
+html[data-theme="light"] .border-red-800\/50,
+html[data-theme="light"] .border-red-800\/60,
+html[data-theme="light"] .border-red-900\/60 {
+  border-color: rgb(254 202 202);
+}
+
+html[data-theme="light"] .text-sky-300,
+html[data-theme="light"] .text-sky-400,
+html[data-theme="light"] .text-blue-300,
+html[data-theme="light"] .text-blue-400 {
+  color: rgb(3 105 161);
+}
+
 /* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

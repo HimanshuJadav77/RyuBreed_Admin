@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import DataTable from '../components/DataTable.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { isSuperAdmin } from '../utils/rbac.js';
-import { RefreshCw, AlertTriangle, Lock } from 'lucide-react';
+import { ArrowLeft, RefreshCw, AlertTriangle, Lock } from 'lucide-react';
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -187,126 +187,144 @@ export default function FeaturesView({
     },
   ];
 
+  const isInlineFeature = Boolean(selectedFeature);
+
   return (
     <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Features</h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Screen and feature availability. Always accessible:{' '}
-            <span className="font-mono text-zinc-300">{alwaysAccessibleRoutes.join(', ')}</span>
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-50"
-        >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          <span>Refresh</span>
-        </button>
-      </div>
-
-      {!canEdit && (
-        <div className="flex items-center gap-2 p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-xs text-zinc-400">
-          <Lock size={14} className="text-zinc-500 shrink-0" />
-          <span>Read-only view. Only Super Admin can modify global feature availability or minimum versions.</span>
-        </div>
-      )}
-
-      {error && (
-        <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
-          {error}
-        </div>
-      )}
-      {successMsg && (
-        <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">
-          {successMsg}
-        </div>
-      )}
-
-      <DataTable
-        rows={filteredRows}
-        columns={columns}
-        rowKey={(r) => r.feature_id}
-        searchPlaceholder="Search by feature ID, name, or route..."
-        searchFields={['feature_id', 'feature_name', 'route_key', 'category']}
-        filters={[
-          {
-            id: 'type',
-            label: 'Feature type',
-            value: typeFilter,
-            onChange: setTypeFilter,
-            options: [
-              { value: 'all', label: 'All types' },
-              { value: 'screen', label: `Screens (${screenCount})` },
-              { value: 'feature', label: `Features (${featureCount})` },
-            ],
-          },
-          {
-            id: 'category',
-            label: 'Category',
-            value: categoryFilter,
-            onChange: setCategoryFilter,
-            options: [
-              { value: 'all', label: 'All categories' },
-              ...categories.map((c) => ({ value: c, label: c.charAt(0).toUpperCase() + c.slice(1) })),
-            ],
-          },
-        ]}
-        loading={loading}
-        emptyMessage="No features match the selected filters."
-        pageSize={25}
-        onRowClick={openFeature}
-      />
-
-      <DetailsDialog
-        isOpen={Boolean(selectedFeature)}
-        onClose={closeDialog}
-        title={selectedFeature ? `${selectedFeature.feature_name}` : 'Feature details'}
-        subtitle={
-          selectedFeature
-            ? `ID: ${selectedFeature.feature_id} • Type: ${selectedFeature.feature_type}`
-            : ''
-        }
-        footer={
-          <>
+      {!isInlineFeature && (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-zinc-800/80">
+            <div>
+              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Features</h1>
+              <p className="text-xs text-zinc-400 mt-1">
+                Screen and feature availability. Always accessible:{' '}
+                <span className="font-mono text-zinc-300">{alwaysAccessibleRoutes.join(', ')}</span>
+              </p>
+            </div>
             <button
               type="button"
-              onClick={closeDialog}
-              className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200"
+              onClick={onRefresh}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-50"
             >
-              {canEdit ? 'Cancel' : 'Close'}
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              <span>Refresh</span>
             </button>
-            {canEdit && (
+          </div>
+
+          {!canEdit && (
+            <div className="flex items-center gap-2 p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-xs text-zinc-400">
+              <Lock size={14} className="text-zinc-500 shrink-0" />
+              <span>Read-only view. Only Super Admin can modify global feature availability or minimum versions.</span>
+            </div>
+          )}
+
+          {error && (
+            <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
+              {error}
+            </div>
+          )}
+          {successMsg && (
+            <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">
+              {successMsg}
+            </div>
+          )}
+
+          <DataTable
+            rows={filteredRows}
+            columns={columns}
+            rowKey={(r) => r.feature_id}
+            searchPlaceholder="Search by feature ID, name, or route..."
+            searchFields={['feature_id', 'feature_name', 'route_key', 'category']}
+            filters={[
+              {
+                id: 'type',
+                label: 'Feature type',
+                value: typeFilter,
+                onChange: setTypeFilter,
+                options: [
+                  { value: 'all', label: 'All types' },
+                  { value: 'screen', label: `Screens (${screenCount})` },
+                  { value: 'feature', label: `Features (${featureCount})` },
+                ],
+              },
+              {
+                id: 'category',
+                label: 'Category',
+                value: categoryFilter,
+                onChange: setCategoryFilter,
+                options: [
+                  { value: 'all', label: 'All categories' },
+                  ...categories.map((c) => ({ value: c, label: c.charAt(0).toUpperCase() + c.slice(1) })),
+                ],
+              },
+            ]}
+            loading={loading}
+            emptyMessage="No features match the selected filters."
+            pageSize={25}
+            onRowClick={openFeature}
+          />
+        </>
+      )}
+
+      {isInlineFeature && (
+        <div className="space-y-5 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div className="flex items-start gap-3 min-w-0">
               <button
-                type="submit"
-                form="feature-edit-form"
-                disabled={submitting}
-                className={`px-4 py-1.5 rounded-lg font-medium text-white disabled:opacity-50 ${
-                  isDisablingGlobally
-                    ? 'bg-red-600 hover:bg-red-500'
-                    : 'bg-indigo-600 hover:bg-indigo-500'
-                }`}
+                type="button"
+                onClick={closeDialog}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
               >
-                {submitting
-                  ? 'Saving...'
-                  : isDisablingGlobally
-                    ? 'Disable feature'
-                    : 'Save changes'}
+                <ArrowLeft size={14} />
+                Back
               </button>
-            )}
-          </>
-        }
-      >
-        {selectedFeature && (
-          <form id="feature-edit-form" onSubmit={handleSave} className="space-y-4">
-            {localError && (
-              <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">
-                {localError}
+              <div className="min-w-0">
+                <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
+                  {selectedFeature.feature_name}
+                </h1>
+                <p className="text-xs text-zinc-400 mt-0.5 font-mono">
+                  ID: {selectedFeature.feature_id} • Type: {selectedFeature.feature_type}
+                </p>
               </div>
-            )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={closeDialog}
+                className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200"
+              >
+                {canEdit ? 'Cancel' : 'Close'}
+              </button>
+              {canEdit && (
+                <button
+                  type="submit"
+                  form="feature-edit-form"
+                  disabled={submitting}
+                  className={`px-4 py-1.5 rounded-lg font-medium text-white disabled:opacity-50 ${
+                    isDisablingGlobally
+                      ? 'bg-red-600 hover:bg-red-500'
+                      : 'bg-indigo-600 hover:bg-indigo-500'
+                  }`}
+                >
+                  {submitting
+                    ? 'Saving...'
+                    : isDisablingGlobally
+                      ? 'Disable feature'
+                      : 'Save changes'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="p-5 rounded-xl border border-zinc-800 bg-zinc-900/40">
+            <form id="feature-edit-form" onSubmit={handleSave} className="space-y-4">
+              {localError && (
+                <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">
+                  {localError}
+                </div>
+              )}
 
             {/* Registry metadata */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg border border-zinc-800 bg-zinc-950/60">
@@ -412,9 +430,10 @@ export default function FeaturesView({
                 </div>
               )}
             </div>
-          </form>
-        )}
-      </DetailsDialog>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

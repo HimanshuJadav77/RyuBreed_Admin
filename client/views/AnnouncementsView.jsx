@@ -4,6 +4,7 @@ import DetailsDialog from '../components/DetailsDialog.jsx';
 import { isSuperAdmin } from '../utils/rbac.js';
 import { formatDateTime } from '../utils/format.js';
 import {
+  ArrowLeft,
   Plus,
   Check,
   AlertTriangle,
@@ -480,124 +481,145 @@ export default function AnnouncementsView({
 
   return (
     <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Announcements</h1>
-          <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-            Target institutes, plans, or subscriptions nearing expiry. Deliver in-app, push, or both.
-          </p>
-        </div>
-        {canPublish && (
-          <button
-            type="button"
-            onClick={openNew}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-xs font-medium text-white shadow-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
-          >
-            <Plus size={14} />
-            <span>New announcement</span>
-          </button>
-        )}
-      </div>
-
-      {successMsg && (
-        <div className="p-3 rounded-lg border border-emerald-800/50 bg-emerald-950/30 text-emerald-300 text-xs flex items-center gap-2 animate-in" role="status" aria-live="polite">
-          <Check size={14} />
-          <span>{successMsg}</span>
-        </div>
-      )}
-      {error && (
-        <div className="p-3 rounded-lg border border-red-800/50 bg-red-950/30 text-red-300 text-xs flex items-center gap-2 animate-in" role="alert">
-          <AlertTriangle size={14} />
-          <span>{error}</span>
-        </div>
-      )}
-
-      <DataTable
-        rows={filtered}
-        columns={columns}
-        rowKey={(a) => a.id}
-        searchPlaceholder="Search announcements by title, message, target, or channel..."
-        searchFields={[
-          'title',
-          'message',
-          'type',
-          'targetType',
-          'deliveryChannel',
-          'priority',
-          (a) =>
-            (a.targetInstituteIds || [])
-              .map((id) => instById.get(String(id))?.name)
-              .filter(Boolean)
-              .join(' '),
-          (a) =>
-            (a.targetPlanIds || [])
-              .map((id) => planNameById.get(String(id).toLowerCase()))
-              .filter(Boolean)
-              .join(' '),
-        ]}
-        filters={[
-          {
-            id: 'annStatus',
-            label: 'Status',
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { value: 'all', label: 'All statuses' },
-              { value: 'draft', label: 'Draft' },
-              { value: 'scheduled', label: 'Scheduled' },
-              { value: 'published', label: 'Published' },
-              { value: 'expired', label: 'Expired' },
-              { value: 'cancelled', label: 'Cancelled' },
-            ],
-          },
-        ]}
-        loading={loading}
-        emptyMessage="No announcements created yet."
-        onRowClick={openEdit}
-      />
-
-      <DetailsDialog
-        isOpen={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        title={editing ? `Edit announcement — ${editing.title}` : 'New announcement'}
-        subtitle="In-app banners and Android push delivery."
-        footer={
-          <>
-            {canPublish && editing?.id && (
-              <button
-                type="button"
-                onClick={handleDelete}
-                disabled={submitting}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 hover:bg-red-900/50 mr-auto transition-colors"
-              >
-                <Trash2 size={13} /> Delete
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setDialogOpen(false)}
-              className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50 transition-colors"
-            >
-              {canPublish ? 'Cancel' : 'Close'}
-            </button>
+      {!dialogOpen && (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div>
+              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Announcements</h1>
+              <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
+                Target institutes, plans, or subscriptions nearing expiry. Deliver in-app, push, or both.
+              </p>
+            </div>
             {canPublish && (
               <button
-                type="submit"
-                form="announcement-form"
-                disabled={submitting}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-medium disabled:opacity-50 transition-all duration-200"
+                type="button"
+                onClick={openNew}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-xs font-medium text-white shadow-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
               >
-                {pushSelected && status === 'published' && <Send size={13} />}
-                {saveLabel}
+                <Plus size={14} />
+                <span>New announcement</span>
               </button>
             )}
-          </>
-        }
-      >
-        <form id="announcement-form" onSubmit={handleSave} className="space-y-4">
-          {localError && (
-            <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">{localError}</div>
+          </div>
+
+          {successMsg && (
+            <div className="p-3 rounded-lg border border-emerald-800/50 bg-emerald-950/30 text-emerald-300 text-xs flex items-center gap-2 animate-in" role="status" aria-live="polite">
+              <Check size={14} />
+              <span>{successMsg}</span>
+            </div>
           )}
+          {error && (
+            <div className="p-3 rounded-lg border border-red-800/50 bg-red-950/30 text-red-300 text-xs flex items-center gap-2 animate-in" role="alert">
+              <AlertTriangle size={14} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <DataTable
+            rows={filtered}
+            columns={columns}
+            rowKey={(a) => a.id}
+            searchPlaceholder="Search announcements by title, message, target, or channel..."
+            searchFields={[
+              'title',
+              'message',
+              'type',
+              'targetType',
+              'deliveryChannel',
+              'priority',
+              (a) =>
+                (a.targetInstituteIds || [])
+                  .map((id) => instById.get(String(id))?.name)
+                  .filter(Boolean)
+                  .join(' '),
+              (a) =>
+                (a.targetPlanIds || [])
+                  .map((id) => planNameById.get(String(id).toLowerCase()))
+                  .filter(Boolean)
+                  .join(' '),
+            ]}
+            filters={[
+              {
+                id: 'annStatus',
+                label: 'Status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: [
+                  { value: 'all', label: 'All statuses' },
+                  { value: 'draft', label: 'Draft' },
+                  { value: 'scheduled', label: 'Scheduled' },
+                  { value: 'published', label: 'Published' },
+                  { value: 'expired', label: 'Expired' },
+                  { value: 'cancelled', label: 'Cancelled' },
+                ],
+              },
+            ]}
+            loading={loading}
+            emptyMessage="No announcements created yet."
+            onRowClick={openEdit}
+          />
+        </>
+      )}
+
+      {dialogOpen && (
+        <div className="space-y-5 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div className="flex items-start gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setDialogOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
+              >
+                <ArrowLeft size={14} />
+                Back
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
+                  {editing ? `Edit announcement — ${editing.title}` : 'New announcement'}
+                </h1>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  In-app banners and Android push delivery.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canPublish && editing?.id && (
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={submitting}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 hover:bg-red-900/50 transition-colors"
+                >
+                  <Trash2 size={13} /> Delete
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDialogOpen(false)}
+                className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50 transition-colors"
+              >
+                {canPublish ? 'Cancel' : 'Close'}
+              </button>
+              {canPublish && (
+                <button
+                  type="submit"
+                  form="announcement-form"
+                  disabled={submitting}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-medium disabled:opacity-50 transition-all duration-200"
+                >
+                  {pushSelected && status === 'published' && <Send size={13} />}
+                  {saveLabel}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="p-5 rounded-xl border border-zinc-800 bg-zinc-900/40">
+            <form id="announcement-form" onSubmit={handleSave} className="space-y-4">
+              {localError && (
+                <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">{localError}</div>
+              )}
 
           <div className="space-y-3">
             <div>
@@ -919,8 +941,10 @@ export default function AnnouncementsView({
               <span>In-app delivery only</span>
             </div>
           )}
-        </form>
-      </DetailsDialog>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

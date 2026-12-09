@@ -5,8 +5,10 @@ import EntityCell from '../components/EntityCell.jsx';
 import DetailsDialog from '../components/DetailsDialog.jsx';
 import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
 import { formatDate } from '../utils/format.js';
-import { Plus, RefreshCw, Sliders } from 'lucide-react';
+import { ArrowLeft, Download, Plus, RefreshCw, Sliders } from 'lucide-react';
 import InstituteDataSection from '../components/InstituteDataSection.jsx';
+import InstituteBatchesStudentsSection from '../components/InstituteBatchesStudentsSection.jsx';
+import InstituteExportSidebar from '../components/InstituteExportSidebar.jsx';
 
 function getPlanMode(feature, plan) {
   if (!plan) return 'no_plan';
@@ -60,6 +62,7 @@ export default function InstitutesView({
   payments = [],
   trials = [],
   user = null,
+  csrfToken = '',
   onRefresh,
   onAction,
   loading,
@@ -75,7 +78,8 @@ export default function InstitutesView({
   const [accountFilter, setAccountFilter] = useState('all');
   const [selectedInstitute, setSelectedInstitute] = useState(null);
   const [modalType, setModalType] = useState(null); // 'create' | 'activate' | 'trial' | 'revoke' | 'details'
-  const [showInstituteData, setShowInstituteData] = useState(false);
+  const [detailsTab, setDetailsTab] = useState('overview'); // 'overview' | 'students' | 'data' | 'features'
+  const [exportSidebarOpen, setExportSidebarOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState(null);
 
@@ -139,6 +143,8 @@ export default function InstitutesView({
     setBulkSelectedIds([]);
     setBulkReason('');
     setBulkExpiresAt('');
+    setDetailsTab('overview');
+    setExportSidebarOpen(false);
 
     if (type === 'create') {
       setCreateId('');
@@ -163,6 +169,7 @@ export default function InstitutesView({
     setSelectedInstitute(null);
     setModalError(null);
     setLifecycleMode(null);
+    setExportSidebarOpen(false);
     setSubmitting(false);
   };
 
@@ -486,86 +493,92 @@ export default function InstitutesView({
     },
   ];
 
+  const isInlineDetails = modalType === 'details' && Boolean(selectedInstitute);
+
   return (
     <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Institutes</h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Accounts, lifecycle states, subscriptions, and feature access.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-50"
-            >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              <span>Refresh</span>
-            </button>
-          )}
-          {canManageInstitutes && (
-            <button
-              type="button"
-              onClick={() => openModal(null, 'create')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white"
-            >
-              <Plus size={14} />
-              <span>Create institute</span>
-            </button>
-          )}
-        </div>
-      </div>
+      {!isInlineDetails && (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div>
+              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Institutes</h1>
+              <p className="text-xs text-zinc-400 mt-1">
+                Accounts, lifecycle states, subscriptions, and feature access.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {onRefresh && (
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-50"
+                >
+                  <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                  <span>Refresh</span>
+                </button>
+              )}
+              {canManageInstitutes && (
+                <button
+                  type="button"
+                  onClick={() => openModal(null, 'create')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white"
+                >
+                  <Plus size={14} />
+                  <span>Create institute</span>
+                </button>
+              )}
+            </div>
+          </div>
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">{error}</div>
-      )}
-      {successMsg && (
-        <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">{successMsg}</div>
-      )}
+          {error && (
+            <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">{error}</div>
+          )}
+          {successMsg && (
+            <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">{successMsg}</div>
+          )}
 
-      <DataTable
-        rows={filtered}
-        columns={columns}
-        rowKey={(r) => r.id || r._id}
-        searchPlaceholder="Search by institute name, email, phone, or ID..."
-        searchFields={['name', 'email', 'phone', 'id', '_id', 'instituteId']}
-        filters={[
-          {
-            id: 'accountStatus',
-            label: 'Account status',
-            value: accountFilter,
-            onChange: setAccountFilter,
-            options: [
-              { value: 'all', label: 'All account states' },
-              { value: 'active', label: 'Active' },
-              { value: 'suspended', label: 'Suspended' },
-              { value: 'archived', label: 'Archived' },
-            ],
-          },
-          {
-            id: 'subStatus',
-            label: 'Subscription status',
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { value: 'all', label: 'All subscription states' },
-              { value: 'active', label: 'Active' },
-              { value: 'trial', label: 'Trial' },
-              { value: 'expired', label: 'Expired' },
-              { value: 'revoked', label: 'Revoked' },
-              { value: 'unsubscribed', label: 'Unsubscribed' },
-            ],
-          },
-        ]}
-        loading={loading}
-        emptyMessage="No institutes match the selected filters."
-        pageSize={15}
-        onRowClick={(inst) => openModal(inst, 'details')}
-      />
+          <DataTable
+            rows={filtered}
+            columns={columns}
+            rowKey={(r) => r.id || r._id}
+            searchPlaceholder="Search by institute name, email, phone, or ID..."
+            searchFields={['name', 'email', 'phone', 'id', '_id', 'instituteId']}
+            filters={[
+              {
+                id: 'accountStatus',
+                label: 'Account status',
+                value: accountFilter,
+                onChange: setAccountFilter,
+                options: [
+                  { value: 'all', label: 'All account states' },
+                  { value: 'active', label: 'Active' },
+                  { value: 'suspended', label: 'Suspended' },
+                  { value: 'archived', label: 'Archived' },
+                ],
+              },
+              {
+                id: 'subStatus',
+                label: 'Subscription status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: [
+                  { value: 'all', label: 'All subscription states' },
+                  { value: 'active', label: 'Active' },
+                  { value: 'trial', label: 'Trial' },
+                  { value: 'expired', label: 'Expired' },
+                  { value: 'revoked', label: 'Revoked' },
+                  { value: 'unsubscribed', label: 'Unsubscribed' },
+                ],
+              },
+            ]}
+            loading={loading}
+            emptyMessage="No institutes match the selected filters."
+            pageSize={15}
+            onRowClick={(inst) => openModal(inst, 'details')}
+          />
+        </>
+      )}
 
       {/* Create Institute Modal */}
       <Modal
@@ -725,27 +738,51 @@ export default function InstitutesView({
         </form>
       </Modal>
 
-      {/* DetailsDialog: Profile, Lifecycle & Feature Restrictions */}
-      <DetailsDialog
-        isOpen={modalType === 'details' && Boolean(selectedInstitute)}
-        onClose={closeModal}
-        title={selectedInstitute ? `${selectedInstitute.name || 'Institute'} — Details` : 'Institute Details'}
-        subtitle={
-          selectedInstitute
-            ? `ID: ${selectedInstitute.id || selectedInstitute._id} · Account: ${(selectedInstitute.accountStatus || 'active').toUpperCase()} · Plan: ${selectedInstitute.planTier || 'None'}`
-            : ''
-        }
-        footer={
-          <button
-            type="button"
-            onClick={closeModal}
-            className="px-4 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200"
-          >
-            Close
-          </button>
-        }
-      >
-        {selectedInstitute && (() => {
+      {/* Inline Full-Page Institute Details View */}
+      {isInlineDetails && (
+        <div className="space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
+            <div className="flex items-start gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
+              >
+                <ArrowLeft size={14} />
+                Back
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
+                  {selectedInstitute.name || 'Institute'} — Details
+                </h1>
+                <p className="text-xs text-zinc-400 mt-0.5 break-words">
+                  ID: {selectedInstitute.id || selectedInstitute._id} · Account:{' '}
+                  {(selectedInstitute.accountStatus || 'active').toUpperCase()} · Plan:{' '}
+                  {selectedInstitute.planTier || 'None'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setExportSidebarOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
+              >
+                <Download size={14} />
+                Export Data
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">{error}</div>
+          )}
+          {successMsg && (
+            <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">{successMsg}</div>
+          )}
+
+          {(() => {
           const instId = selectedInstitute.id || selectedInstitute._id;
           const accStatus = (selectedInstitute.accountStatus || 'active').toLowerCase();
           const matchedPlan = plans.find(
@@ -798,62 +835,94 @@ export default function InstitutesView({
           const trialEnd = latestTrial?.trialEndsAt || latestTrial?.endAt || selectedInstitute.trialEndsAt;
 
           return (
-            <div className="space-y-5">
+            <div className="space-y-4">
               {modalError && (
                 <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
                   {modalError}
                 </div>
               )}
 
-              {/* Plan, Billing & Access Snapshot */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Plan</div>
-                  <div className="text-zinc-200 font-medium">
-                    {matchedPlan?.name || selectedInstitute.planTier || 'No plan assigned'}
-                  </div>
-                  <div className="font-mono text-[11px] text-zinc-400">
-                    {selectedInstitute.planTier || '—'}
-                    {matchedPlan
-                      ? ` • ${matchedPlan.currencySymbol || '₹'}${matchedPlan.price ?? 0}/${matchedPlan.durationDays || 30}d`
-                      : ''}
-                  </div>
-                  {matchedPlan && (
-                    <div className="text-[10px] text-zinc-500">
-                      {formatQuota(planQuotas.maxStudents)} students • {formatQuota(planQuotas.maxBatches)} batches •{' '}
-                      {formatQuota(planQuotas.maxStaff)} staff
+              {/* Redesigned Popup Navigation Tabs */}
+              <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-lg bg-zinc-950 border border-zinc-800">
+                {[
+                  { id: 'overview', label: 'Overview & Profile' },
+                  { id: 'students', label: 'Students & Batches' },
+                  { id: 'data', label: 'Academic Data' },
+                  { id: 'features', label: `Feature Access (${effectiveAccessibleCount}/${features.length})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setDetailsTab(tab.id)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      detailsTab === tab.id
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {detailsTab === 'overview' && (
+                <div className="space-y-5">
+                  {/* Plan, Billing & Access Snapshot */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div className="min-w-0 overflow-hidden p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Plan</div>
+                      <div className="text-zinc-200 font-medium truncate">
+                        {matchedPlan?.name || selectedInstitute.planTier || 'No plan assigned'}
+                      </div>
+                      <div className="font-mono text-[11px] text-zinc-400 break-words">
+                        {selectedInstitute.planTier || '—'}
+                        {matchedPlan
+                          ? ` • ${matchedPlan.currencySymbol || '₹'}${matchedPlan.price ?? 0}/${matchedPlan.durationDays || 30}d`
+                          : ''}
+                      </div>
+                      {matchedPlan && (
+                        <div className="text-[10px] text-zinc-500">
+                          {formatQuota(planQuotas.maxStudents)} students • {formatQuota(planQuotas.maxBatches)} batches •{' '}
+                          {formatQuota(planQuotas.maxStaff)} staff
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Subscription</div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <StatusBadge status={licenseStatus}>{licenseStatus}</StatusBadge>
-                    {selectedInstitute.isLifetime && <StatusBadge tone="success">Lifetime</StatusBadge>}
-                  </div>
-                  <div className="font-mono text-[11px] text-zinc-400">
-                    {currentSubscription
-                      ? (currentSubscription.id || currentSubscription._id)
-                      : 'No subscription record'}
-                  </div>
-                  {currentSubscription && (
-                    <div className="text-[10px] text-zinc-500">
-                      {formatDate(currentSubscription.startAt || currentSubscription.activatedAt)} →{' '}
-                      {formatDate(currentSubscription.endAt || currentSubscription.validUntil)}
+                    <div className="min-w-0 overflow-hidden p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Subscription</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={licenseStatus}>{licenseStatus}</StatusBadge>
+                        {selectedInstitute.isLifetime && <StatusBadge tone="success">Lifetime</StatusBadge>}
+                      </div>
+                      <div
+                        className="font-mono text-[11px] text-zinc-400 break-all leading-snug"
+                        title={
+                          currentSubscription
+                            ? currentSubscription.id || currentSubscription._id
+                            : 'No subscription record'
+                        }
+                      >
+                        {currentSubscription
+                          ? (currentSubscription.id || currentSubscription._id)
+                          : 'No subscription record'}
+                      </div>
+                      {currentSubscription && (
+                        <div className="text-[10px] text-zinc-500">
+                          {formatDate(currentSubscription.startAt || currentSubscription.activatedAt)} →{' '}
+                          {formatDate(currentSubscription.endAt || currentSubscription.validUntil)}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Effective Access</div>
-                  <StatusBadge tone={effectiveAccess.tone}>{effectiveAccess.label}</StatusBadge>
-                  <div className="text-[10px] text-zinc-500">
-                    Account: {(selectedInstitute.accountStatus || 'active').toLowerCase()} • License: {licenseStatus}
-                  </div>
-                </div>
+                    <div className="min-w-0 overflow-hidden p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Effective Access</div>
+                      <StatusBadge tone={effectiveAccess.tone}>{effectiveAccess.label}</StatusBadge>
+                      <div className="text-[10px] text-zinc-500 break-words">
+                        Account: {(selectedInstitute.accountStatus || 'active').toLowerCase()} • License: {licenseStatus}
+                      </div>
+                    </div>
 
-                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
+                    <div className="min-w-0 overflow-hidden p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
                   <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Payment</div>
                   <div className="text-zinc-200 font-medium">
                     {latestPayment
@@ -1062,7 +1131,18 @@ export default function InstitutesView({
                 </div>
               )}
 
-              {/* Screen & Feature Entitlements */}
+                </div>
+              )}
+
+              {detailsTab === 'students' && (
+                <InstituteBatchesStudentsSection institute={selectedInstitute} />
+              )}
+
+              {detailsTab === 'data' && (
+                <InstituteDataSection institute={selectedInstitute} />
+              )}
+
+              {detailsTab === 'features' && (
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                   <div className="text-xs font-semibold text-zinc-200">
@@ -1293,22 +1373,19 @@ export default function InstitutesView({
                   </table>
                 </div>
               </div>
+              )}
             </div>
           );
         })()}
-        {showInstituteData && selectedInstitute && (
-          <InstituteDataSection
-            institute={selectedInstitute}
-            institutes={institutes}
-            plans={plans}
-            features={features}
-            user={user}
-            onAction={onAction}
-            showInstituteData={showInstituteData}
-            setShowInstituteData={setShowInstituteData}
-          />
-        )}
-      </DetailsDialog>
+        </div>
+      )}
+
+      <InstituteExportSidebar
+        isOpen={exportSidebarOpen}
+        onClose={() => setExportSidebarOpen(false)}
+        institute={selectedInstitute}
+        csrfToken={csrfToken}
+      />
     </div>
   );
 }
