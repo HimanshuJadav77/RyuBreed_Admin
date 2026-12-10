@@ -81,24 +81,50 @@ export class PersistentSessionStore extends session.Store {
     return Date.now() + this.ttlMs;
   }
 
+  _withTimeout(promise, ms = 5000) {
+    let timer;
+    return Promise.race([
+      promise.finally(() => clearTimeout(timer)),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Firestore session store timeout')), ms);
+      }),
+    ]);
+  }
+
   get(sid, callback) {
     if (this.useFirestore) {
-      getFirestore()
-        .collection(this.collectionName)
-        .doc(sid)
-        .get()
-        .then((doc) => {
-          if (!doc.exists) return callback(null, null);
-          const data = doc.data();
-          if (data?.expiresAt && Number(data.expiresAt) <= Date.now()) {
-            this.destroy(sid, () => callback(null, null));
-            return;
-          }
-          const parsed = typeof data?.session === 'string' ? JSON.parse(data.session) : data?.session;
-          return callback(null, parsed || null);
-        })
-        .catch((err) => callback(err));
-      return;
+      try {
+        this._withTimeout(getFirestore().collection(this.collectionName).doc(sid).get())
+          .then((doc) => {
+            if (!doc.exists) {
+              const cached = this.memoryCache.get(sid);
+              if (cached && (!cached.expiresAt || cached.expiresAt > Date.now())) {
+                return callback(null, cached.session);
+              }
+              return callback(null, null);
+            }
+            const data = doc.data();
+            if (data?.expiresAt && Number(data.expiresAt) <= Date.now()) {
+              this.destroy(sid, () => callback(null, null));
+              return;
+            }
+            const parsed = typeof data?.session === 'string' ? JSON.parse(data.session) : data?.session;
+            if (parsed) {
+              this.memoryCache.set(sid, { session: parsed, expiresAt: Number(data?.expiresAt) || Date.now() + this.ttlMs });
+            }
+            return callback(null, parsed || null);
+          })
+          .catch(() => {
+            const cached = this.memoryCache.get(sid);
+            if (cached && (!cached.expiresAt || cached.expiresAt > Date.now())) {
+              return callback(null, cached.session);
+            }
+            return callback(null, null);
+          });
+        return;
+      } catch {
+        // Fall back to local cache if Firestore initialization throws synchronously
+      }
     }
 
     const entry = this.memoryCache.get(sid);
@@ -113,38 +139,51 @@ export class PersistentSessionStore extends session.Store {
 
   set(sid, sess, callback = () => {}) {
     const expiresAt = this._resolveExpiry(sess);
+    this.memoryCache.set(sid, { session: sess, expiresAt });
     if (this.useFirestore) {
-      getFirestore()
-        .collection(this.collectionName)
-        .doc(sid)
-        .set({
-          session: JSON.stringify(sess),
-          adminUid: sess?.adminUser?.uid || null,
-          expiresAt,
-          updatedAt: Date.now(),
-        })
-        .then(() => callback(null))
-        .catch((err) => callback(err));
-      return;
+      try {
+        this._withTimeout(
+          getFirestore()
+            .collection(this.collectionName)
+            .doc(sid)
+            .set({
+              session: JSON.stringify(sess),
+              adminUid: sess?.adminUser?.uid || null,
+              expiresAt,
+              updatedAt: Date.now(),
+            })
+        )
+          .then(() => callback(null))
+          .catch(() => {
+            this._saveFile();
+            callback(null);
+          });
+        return;
+      } catch {
+        // Fall back to local file persistence if Firestore throws synchronously
+      }
     }
 
-    this.memoryCache.set(sid, { session: sess, expiresAt });
     this._saveFile();
     callback(null);
   }
 
   destroy(sid, callback = () => {}) {
+    this.memoryCache.delete(sid);
     if (this.useFirestore) {
-      getFirestore()
-        .collection(this.collectionName)
-        .doc(sid)
-        .delete()
-        .then(() => callback(null))
-        .catch((err) => callback(err));
-      return;
+      try {
+        this._withTimeout(getFirestore().collection(this.collectionName).doc(sid).delete())
+          .then(() => callback(null))
+          .catch(() => {
+            this._saveFile();
+            callback(null);
+          });
+        return;
+      } catch {
+        // Fall back to local file persistence
+      }
     }
 
-    this.memoryCache.delete(sid);
     this._saveFile();
     callback(null);
   }

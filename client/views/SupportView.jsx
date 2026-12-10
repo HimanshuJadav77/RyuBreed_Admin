@@ -1,499 +1,442 @@
-import React, { useMemo, useState } from 'react';
-import { RefreshCw, RotateCcw, Trash2, ShieldAlert } from 'lucide-react';
-import DataTable, { StatusBadge } from '../components/DataTable.jsx';
-import EntityCell from '../components/EntityCell.jsx';
-import DetailsDialog from '../components/DetailsDialog.jsx';
-import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  RefreshCw,
+  HardDrive,
+  RotateCcw,
+  MessageSquarePlus,
+  Trash2,
+  Play,
+  Database,
+  CheckCircle2,
+} from 'lucide-react';
+import PageHeader from '../components/PageHeader';
+import DataTable, { StatusBadge } from '../components/DataTable';
+import { ConfirmDialog } from '../components/Modal';
+import { hasPermission } from '../utils/rbac';
+import { formatDate, formatNumber } from '../utils/format';
 
-const humanize = (value) =>
-  String(value || '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-
-export default function SupportView({
-  user,
-  institutes = [],
-  csrfToken = '',
-  jobs = [],
-  onRefreshJobs,
-}) {
-  const superAdmin = isSuperAdmin(user);
-  const canWriteNote = hasPermission(user, PERMISSIONS.MANAGE_SUPPORT_NOTES);
-  const canBackup = hasPermission(user, PERMISSIONS.MANAGE_BACKUPS);
-
-  const instById = useMemo(() => {
-    const map = new Map();
-    for (const inst of institutes) {
-      const id = inst.instituteId || inst.id || inst._id;
-      if (id) map.set(String(id), inst);
-    }
-    return map;
-  }, [institutes]);
-
+export default function SupportView({ user, csrfToken, onNotify }) {
+  const [institutes, setInstitutes] = useState([]);
   const [selectedInstId, setSelectedInstId] = useState('');
-  const [summary, setSummary] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [errMsg, setErrMsg] = useState(null);
-  const [okMsg, setOkMsg] = useState(null);
+  const [supportData, setSupportData] = useState(null);
+  const [jobs, setJobs] = useState([]);
+  const [loadingSupport, setLoadingSupport] = useState(false);
+  const [loadingJobs, setLoadingJobs] = useState(true);
 
   const [noteText, setNoteText] = useState('');
-  const [restoreDialog, setRestoreDialog] = useState(null);
-  const [restoreReason, setRestoreReason] = useState('');
-  const [restoreConfirm, setRestoreConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState(null);
 
-  const loadInstituteSummary = async (instId) => {
-    if (!instId) {
-      setSummary(null);
-      return;
-    }
-    setLoading(true);
-    setErrMsg(null);
+  const canManageSupport = hasPermission(user, 'support.manage');
+  const canRestore = hasPermission(user, 'backups.restore') || user?.role === 'super_admin';
+
+  const loadInitial = useCallback(async () => {
+    setLoadingJobs(true);
     try {
-      const res = await fetch(`/api/support/${encodeURIComponent(instId)}`, {
-        headers: { Accept: 'application/json' },
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load support summary');
-      setSummary(json.summary);
+      const [instRes, jobsRes] = await Promise.all([
+        fetch('/api/institutes', { credentials: 'same-origin' }),
+        fetch('/api/jobs', { credentials: 'same-origin' }),
+      ]);
+      if (instRes.ok) {
+        const ij = await instRes.json();
+        const list = Array.isArray(ij.institutes) ? ij.institutes : [];
+        setInstitutes(list);
+        setSelectedInstId((prev) => prev || list[0]?.id || '');
+      }
+      if (jobsRes.ok) {
+        const jj = await jobsRes.json();
+        setJobs(Array.isArray(jj.jobs) ? jj.jobs : []);
+      }
     } catch (err) {
-      setErrMsg(err.message);
+      onNotify?.(err.message || 'Unable to load operations data', 'error');
     } finally {
-      setLoading(false);
+      setLoadingJobs(false);
+    }
+  }, [onNotify]);
+
+  const loadInstituteSupport = useCallback(
+    async (instId) => {
+      if (!instId) return;
+      setLoadingSupport(true);
+      try {
+        const res = await fetch(`/api/support/${encodeURIComponent(instId)}`, {
+          credentials: 'same-origin',
+        });
+        const data = await res.json();
+        if (!res.ok || data.success === false) {
+          throw new Error(data.error || 'Failed to load institute support context');
+        }
+        setSupportData(data);
+      } catch (err) {
+        onNotify?.(err.message || 'Failed to load support dossier', 'error');
+      } finally {
+        setLoadingSupport(false);
+      }
+    },
+    [onNotify]
+  );
+
+  useEffect(() => {
+    loadInitial();
+  }, [loadInitial]);
+
+  useEffect(() => {
+    if (selectedInstId) loadInstituteSupport(selectedInstId);
+  }, [selectedInstId, loadInstituteSupport]);
+
+  const postAction = async (url, payload, msg) => {
+    setBusy(true);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-csrf-token': csrfToken || '',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ...payload, _csrf: csrfToken }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Operation failed');
+      }
+      onNotify?.(msg || data.message || 'Completed', 'success');
+      await Promise.all([loadInstituteSupport(selectedInstId), loadInitial()]);
+      return data;
+    } catch (err) {
+      onNotify?.(err.message || 'Action failed', 'error');
+      return null;
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleAddNote = async (e) => {
-    e.preventDefault();
+  const handleAddNote = async (event) => {
+    event.preventDefault();
     if (!selectedInstId || !noteText.trim()) return;
-    setErrMsg(null);
-    setOkMsg(null);
-    try {
-      const res = await fetch(`/api/support/${encodeURIComponent(selectedInstId)}/notes`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-Token': csrfToken,
-        },
-        body: JSON.stringify({ note: noteText }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Could not save support note');
-      setNoteText('');
-      setOkMsg('Support note recorded.');
-      await loadInstituteSummary(selectedInstId);
-    } catch (err) {
-      setErrMsg(err.message);
-    }
+    const ok = await postAction(
+      `/api/support/${encodeURIComponent(selectedInstId)}/notes`,
+      { note: noteText.trim(), content: noteText.trim() },
+      'Support note recorded'
+    );
+    if (ok) setNoteText('');
   };
 
-  const handleTriggerBackup = async () => {
-    if (!selectedInstId) return;
-    setErrMsg(null);
-    setOkMsg(null);
-    try {
-      const res = await fetch(`/api/backups/${encodeURIComponent(selectedInstId)}/backup`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-Token': csrfToken,
-        },
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Backup failed');
-      setOkMsg(`Verified backup ${json.backupId} completed.`);
-      await loadInstituteSummary(selectedInstId);
-    } catch (err) {
-      setErrMsg(err.message);
-    }
-  };
+  const backups = Array.isArray(supportData?.backups) ? supportData.backups : [];
+  const notes = Array.isArray(supportData?.notes) ? supportData.notes : [];
+  const quotaMax = Number(supportData?.backupQuota?.max ?? supportData?.maxBackups ?? 10);
+  const quotaUsed = backups.length;
+  const quotaPct = quotaMax > 0 ? Math.min(100, Math.round((quotaUsed / quotaMax) * 100)) : 0;
 
-  const handleConfirmRestore = async () => {
-    if (!restoreDialog || !restoreConfirm || !selectedInstId) return;
-    setErrMsg(null);
-    setOkMsg(null);
-    try {
-      const res = await fetch(`/api/backups/${encodeURIComponent(selectedInstId)}/restore`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-Token': csrfToken,
-        },
-        body: JSON.stringify({
-          backupId: restoreDialog.id,
-          confirm: true,
-          reason: restoreReason,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Restore failed');
-      setRestoreDialog(null);
-      setRestoreReason('');
-      setRestoreConfirm(false);
-      setOkMsg(`Restore ${json.restoreId} completed from ${json.sourceBackupId}.`);
-      await loadInstituteSummary(selectedInstId);
-    } catch (err) {
-      setErrMsg(err.message);
-    }
-  };
-
-  const handleRetryJob = async (jobId) => {
-    setErrMsg(null);
-    try {
-      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/retry`, {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'X-CSRF-Token': csrfToken },
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Retry failed');
-      setOkMsg(`Started retry job ${json.jobId}.`);
-      if (onRefreshJobs) onRefreshJobs();
-    } catch (err) {
-      setErrMsg(err.message);
-    }
-  };
-
-  const handleCleanupJobs = async () => {
-    setErrMsg(null);
-    try {
-      const res = await fetch('/api/jobs/cleanup', {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'X-CSRF-Token': csrfToken },
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Cleanup failed');
-      setOkMsg(`Cleaned up ${json.removed} expired job(s).`);
-      if (onRefreshJobs) onRefreshJobs();
-    } catch (err) {
-      setErrMsg(err.message);
-    }
-  };
-
-  const backupColumns = [
-    {
-      key: 'operation',
-      label: 'Operation',
-      sortable: true,
-      render: (b) => <EntityCell title={humanize(b.operation) || 'Backup'} id={b.id} />,
-    },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      render: (b) => <StatusBadge status={b.status}>{b.status}</StatusBadge>,
-    },
-    {
-      key: 'verified',
-      label: 'Verified',
-      render: (b) => (
-        <span className={b.verified ? 'text-emerald-400' : 'text-zinc-500'}>
-          {b.verified ? 'Yes' : 'No'}
-        </span>
-      ),
-    },
-    {
-      key: 'timestamp',
-      label: 'Timestamp',
-      sortable: true,
-      render: (b) => (
-        <span className="text-[11px] text-zinc-400">
-          {b.timestamp ? new Date(b.timestamp).toLocaleString('en-IN') : '—'}
-        </span>
-      ),
-    },
-    {
-      key: 'action',
-      label: '',
-      align: 'right',
-      render: (b) =>
-        superAdmin && b.operation === 'backup' && b.verified ? (
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Support & Operations"
+        description="Verified institute backups, disaster recovery, internal support notes, and job queue controls."
+        actions={
           <button
             type="button"
             onClick={() => {
-              setRestoreDialog(b);
-              setRestoreReason('');
-              setRestoreConfirm(false);
+              loadInitial();
+              if (selectedInstId) loadInstituteSupport(selectedInstId);
             }}
-            className="text-xs text-amber-400 hover:text-amber-300 font-medium"
+            disabled={loadingJobs || loadingSupport}
+            className="btn btn-md btn-secondary"
           >
-            Restore...
+            <RefreshCw
+              className={`w-4 h-4 ${loadingJobs || loadingSupport ? 'animate-spin' : ''}`}
+            />
+            Refresh
           </button>
-        ) : (
-          '—'
-        ),
-    },
-  ];
+        }
+      />
 
-  const jobColumns = [
-    {
-      key: 'jobId',
-      label: 'Job',
-      sortable: true,
-      render: (j) => <EntityCell title={humanize(j.operation) || 'Job'} id={j.jobId} />,
-    },
-    {
-      key: 'scope',
-      label: 'Scope',
-      sortable: true,
-      render: (j) => {
-        const scope = j.scope || '';
-        if (!scope) return <span className="text-zinc-600">—</span>;
-        const inst = instById.get(String(scope));
-        return inst ? (
-          <EntityCell title={inst.name} subtitle={inst.email || undefined} id={scope} />
-        ) : (
-          <span className="font-mono text-[11px] text-zinc-400">{humanize(scope) || scope}</span>
-        );
-      },
-    },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      render: (j) => (
-        <StatusBadge status={j.stale ? 'stale' : j.status}>
-          {j.stale ? `${j.status} (stale)` : j.status}
-        </StatusBadge>
-      ),
-    },
-    {
-      key: 'progress',
-      label: 'Progress',
-      render: (j) => `${j.processedInstitutes || 0} inst / ${j.totalRows || 0} rows`,
-    },
-    {
-      key: 'actions',
-      label: 'Actions',
-      render: (j) =>
-        j.retryEligible ? (
-          <button
-            type="button"
-            onClick={() => handleRetryJob(j.jobId)}
-            className="inline-flex items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300"
+      {/* Institute Lookup Bar */}
+      <div className="panel p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex-1 max-w-md">
+          <label className="field-label">Inspect Institute</label>
+          <select
+            value={selectedInstId}
+            onChange={(e) => setSelectedInstId(e.target.value)}
+            className="field-select w-full"
           >
-            <RotateCcw size={12} /> Retry
-          </button>
-        ) : (
-          <span className="text-xs text-zinc-500">{j.error || '—'}</span>
-        ),
-    },
-  ];
-
-  return (
-    <div className="space-y-6 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Support & operations</h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Institute lookup, backups, support notes, and background jobs.
-          </p>
+            {institutes.length === 0 && <option value="">No institutes available</option>}
+            {institutes.map((inst) => (
+              <option key={inst.id} value={inst.id}>
+                {inst.name || inst.id} ({inst.id})
+              </option>
+            ))}
+          </select>
         </div>
-        <select
-          value={selectedInstId}
-          onChange={(e) => {
-            setSelectedInstId(e.target.value);
-            loadInstituteSummary(e.target.value);
-          }}
-          className="px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 min-w-64"
-        >
-          <option value="">Select an institute</option>
-          {institutes.map((inst) => (
-            <option key={inst.instituteId || inst.id} value={inst.instituteId || inst.id}>
-              {inst.name} ({inst.instituteId || inst.id})
-            </option>
-          ))}
-        </select>
+
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="min-w-[160px]">
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-ink-secondary">Backup Quota</span>
+              <span className="font-mono tabular-nums text-ink font-medium">
+                {formatNumber(quotaUsed)} / {formatNumber(quotaMax)}
+              </span>
+            </div>
+            <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
+              <div
+                className={`h-full rounded-full ${quotaPct >= 90 ? 'bg-warn' : 'bg-brand'}`}
+                style={{ width: `${quotaPct}%` }}
+              />
+            </div>
+          </div>
+
+          {canManageSupport && selectedInstId && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                postAction(
+                  `/api/backups/${encodeURIComponent(selectedInstId)}/backup`,
+                  {},
+                  'Verified backup snapshot created'
+                )
+              }
+              className="btn btn-md btn-primary"
+            >
+              <HardDrive className="w-4 h-4" />
+              Run Verified Backup
+            </button>
+          )}
+        </div>
       </div>
 
-      {errMsg && (
-        <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
-          {errMsg}
+      {/* Backups & Notes Split */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        {/* Backup History */}
+        <div className="xl:col-span-7 space-y-3">
+          <h2 className="text-sm font-display font-semibold text-ink flex items-center gap-2">
+            <Database className="w-4 h-4 text-ink-muted" />
+            Backup Snapshots
+          </h2>
+          <DataTable
+            columns={[
+              {
+                key: 'id',
+                label: 'Snapshot',
+                render: (row) => (
+                  <div>
+                    <p className="font-mono text-xs font-medium text-ink">
+                      {row.id || row.backupId}
+                    </p>
+                    <p className="text-[11px] text-ink-muted">
+                      {row.createdBy || row.triggeredBy || 'System'}
+                    </p>
+                  </div>
+                ),
+              },
+              {
+                key: 'status',
+                label: 'Integrity',
+                render: (row) => (
+                  <StatusBadge
+                    status={row.verified ? 'verified' : row.status || 'completed'}
+                    label={row.verified ? 'Verified' : row.status || 'Completed'}
+                  />
+                ),
+              },
+              {
+                key: 'createdAt',
+                label: 'Captured',
+                render: (row) => (
+                  <span className="font-mono text-xs tabular-nums text-ink-secondary">
+                    {formatDate(row.createdAt, true) || '—'}
+                  </span>
+                ),
+              },
+              {
+                key: 'actions',
+                label: '',
+                align: 'right',
+                render: (row) =>
+                  canRestore ? (
+                    <button
+                      type="button"
+                      onClick={() => setRestoreTarget(row)}
+                      className="btn btn-sm btn-warn"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Restore
+                    </button>
+                  ) : null,
+              },
+            ]}
+            data={backups}
+            loading={loadingSupport}
+            searchable={false}
+            pageSize={6}
+            emptyTitle="No backup snapshots"
+            emptyDescription="Trigger a verified backup snapshot for this institute above."
+          />
         </div>
-      )}
-      {okMsg && (
-        <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">
-          {okMsg}
-        </div>
-      )}
 
-      {loading && <div className="text-xs text-zinc-400">Loading summary...</div>}
-
-      {summary && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-            <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-900/50 space-y-1">
-              <div className="text-zinc-400">Institute</div>
-              <div className="text-sm font-semibold text-zinc-100">{summary.institute.name}</div>
-              <div className="text-zinc-400 font-mono">
-                Plan: {summary.institute.planTier || 'free'} | Status: {summary.institute.status || 'active'}
-              </div>
-            </div>
-            <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-900/50 space-y-1">
-              <div className="text-zinc-400">Daily backup / restore quota</div>
-              <div className="text-sm font-semibold text-zinc-100">
-                {summary.backupOverview.quota.used} / {summary.backupOverview.quota.limit} used today
-              </div>
-              <div className="text-zinc-400">
-                Last verified:{' '}
-                {summary.backupOverview.lastVerifiedBackup
-                  ? new Date(summary.backupOverview.lastVerifiedBackup.timestamp).toLocaleString('en-IN')
-                  : 'No verified backup recorded'}
-              </div>
-            </div>
-            <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-900/50 flex items-center justify-between">
-              <div>
-                <div className="text-zinc-400">Backup operations</div>
-              </div>
-              {canBackup && (
-                <button
-                  type="button"
-                  onClick={handleTriggerBackup}
-                  className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
-                >
-                  Run backup
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <h2 className="text-sm font-semibold text-zinc-200">Backup history</h2>
-            <DataTable
-              rows={summary.backupOverview.history}
-              columns={backupColumns}
-              rowKey={(b) => b.id}
-              searchPlaceholder="Search backup history..."
-              searchFields={['id', 'operation', 'status']}
-              emptyMessage="No backup or restore records for this institute."
-              pageSize={5}
-            />
-          </div>
-
-          {/* Support Notes */}
-          <div className="p-4 rounded-lg border border-zinc-800 bg-zinc-900/50 space-y-3">
-            <h2 className="text-sm font-semibold text-zinc-200">Support notes</h2>
-            {canWriteNote && (
-              <form onSubmit={handleAddNote} className="flex gap-2">
-                <input
-                  type="text"
+        {/* Operational Support Notes */}
+        <div className="xl:col-span-5 space-y-3">
+          <h2 className="text-sm font-display font-semibold text-ink">
+            Internal Support Notes
+          </h2>
+          <div className="panel overflow-hidden flex flex-col">
+            {canManageSupport && (
+              <form onSubmit={handleAddNote} className="p-4 border-b border-line space-y-2.5">
+                <textarea
+                  rows={2}
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}
-                  placeholder="Add an operational support note..."
-                  className="flex-1 px-3 py-1.5 rounded bg-zinc-950 border border-zinc-800 text-xs text-zinc-100"
+                  placeholder="Record ticket context, billing arrangements, or troubleshooting steps..."
+                  className="field-input text-xs"
                 />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-100 font-medium"
-                >
-                  Save note
-                </button>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={busy || !noteText.trim() || !selectedInstId}
+                    className="btn btn-sm btn-primary"
+                  >
+                    <MessageSquarePlus className="w-3.5 h-3.5" />
+                    Add Note
+                  </button>
+                </div>
               </form>
             )}
-            <div className="space-y-2">
-              {summary.supportNotes.length === 0 ? (
-                <div className="text-xs text-zinc-500">No support notes yet.</div>
+
+            <div className="divide-y divide-line max-h-80 overflow-y-auto">
+              {loadingSupport ? (
+                <div className="p-5 space-y-3">
+                  <div className="h-3.5 w-3/4 bg-subtle rounded animate-pulse" />
+                  <div className="h-3.5 w-1/2 bg-subtle rounded animate-pulse" />
+                </div>
+              ) : notes.length === 0 ? (
+                <div className="p-8 text-center text-xs text-ink-muted">
+                  No support notes recorded for this institute yet.
+                </div>
               ) : (
-                summary.supportNotes.map((n) => (
-                  <div key={n.id} className="p-2.5 rounded bg-zinc-950 border border-zinc-800 text-xs">
-                    <div className="text-zinc-200">{n.note}</div>
-                    <div className="text-[11px] text-zinc-500 mt-1">
-                      {n.authorEmail || n.authorUid} • {new Date(n.createdAt).toLocaleString('en-IN')}
+                notes.map((n, idx) => (
+                  <div key={n.id || idx} className="p-4 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+                      <span className="font-medium text-ink-secondary">
+                        {n.authorEmail || n.author || n.createdBy || 'Admin'}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {formatDate(n.createdAt, true)}
+                      </span>
                     </div>
+                    <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap">
+                      {n.note || n.content || n.text}
+                    </p>
                   </div>
                 ))
               )}
             </div>
           </div>
         </div>
-      )}
-
-      {/* Operational Jobs */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-200">Jobs</h2>
-          <div className="flex items-center gap-2">
-            {onRefreshJobs && (
-              <button
-                type="button"
-                onClick={onRefreshJobs}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200"
-              >
-                <RefreshCw size={12} /> Refresh
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleCleanupJobs}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200"
-            >
-              <Trash2 size={12} /> Clean up
-            </button>
-          </div>
-        </div>
-        <DataTable
-          rows={summary ? summary.jobs : jobs}
-          columns={jobColumns}
-          rowKey={(j) => j.jobId}
-          searchPlaceholder="Search operational jobs..."
-          searchFields={['jobId', 'operation', 'scope', 'status', (j) => instById.get(String(j.scope || ''))?.name]}
-          emptyMessage="No active or recent operational jobs."
-          pageSize={8}
-        />
       </div>
 
-      <DetailsDialog
-        isOpen={Boolean(restoreDialog)}
-        onClose={() => setRestoreDialog(null)}
-        title="Confirm restore"
-        subtitle={`Institute ${selectedInstId} · Snapshot ${restoreDialog?.id || ''}`}
-      >
-        <div className="space-y-4 text-xs">
-          <div className="p-3 rounded border border-amber-800/60 bg-amber-950/30 text-amber-200 flex items-start gap-2">
-            <ShieldAlert size={16} className="shrink-0 mt-0.5" />
-            <span>
-              Restoring snapshot {restoreDialog?.id} uses one daily quota slot and cannot be undone.
-            </span>
-          </div>
-          <div>
-            <label className="block text-zinc-300 mb-1">Reason (required)</label>
-            <input
-              type="text"
-              value={restoreReason}
-              onChange={(e) => setRestoreReason(e.target.value)}
-              placeholder="Explain why this restore is needed..."
-              className="w-full px-3 py-2 rounded bg-zinc-950 border border-zinc-800 text-zinc-100"
-            />
-          </div>
-          <label className="inline-flex items-center gap-2 text-zinc-300">
-            <input
-              type="checkbox"
-              checked={restoreConfirm}
-              onChange={(e) => setRestoreConfirm(e.target.checked)}
-            />
-            I understand this overwrites current data.
-          </label>
-          <div className="flex justify-end gap-2">
+      {/* Background Jobs Queue */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm font-display font-semibold text-ink">
+            Background Jobs Queue
+          </h2>
+          {canManageSupport && (
             <button
               type="button"
-              onClick={() => setRestoreDialog(null)}
-              className="px-3 py-1.5 rounded bg-zinc-800 text-zinc-200"
+              disabled={busy}
+              onClick={() =>
+                postAction('/api/jobs/cleanup', {}, 'Completed old job cleanup')
+              }
+              className="btn btn-sm btn-secondary"
             >
-              Cancel
+              <Trash2 className="w-3.5 h-3.5" />
+              Clean Up Old Jobs
             </button>
-            <button
-              type="button"
-              disabled={!restoreConfirm || restoreReason.trim().length < 5}
-              onClick={handleConfirmRestore}
-              className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-medium"
-            >
-              Execute restore
-            </button>
-          </div>
+          )}
         </div>
-      </DetailsDialog>
+
+        <DataTable
+          columns={[
+            {
+              key: 'id',
+              label: 'Job',
+              render: (row) => (
+                <div>
+                  <p className="text-sm font-medium text-ink">{row.type || row.name || 'Job'}</p>
+                  <p className="font-mono text-[11px] text-ink-muted">{row.id || row.jobId}</p>
+                </div>
+              ),
+            },
+            {
+              key: 'status',
+              label: 'Status',
+              sortable: true,
+              render: (row) => <StatusBadge status={row.status || 'queued'} />,
+            },
+            {
+              key: 'createdAt',
+              label: 'Started',
+              sortable: true,
+              render: (row) => (
+                <span className="font-mono text-xs tabular-nums text-ink-secondary">
+                  {formatDate(row.createdAt || row.updatedAt, true) || '—'}
+                </span>
+              ),
+            },
+            {
+              key: 'actions',
+              label: '',
+              align: 'right',
+              render: (row) =>
+                canManageSupport && String(row.status || '').toLowerCase() === 'failed' ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      postAction(
+                        `/api/jobs/${encodeURIComponent(row.id || row.jobId)}/retry`,
+                        {},
+                        'Job re-queued for execution'
+                      )
+                    }
+                    className="btn btn-sm btn-secondary"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    Retry
+                  </button>
+                ) : String(row.status || '').toLowerCase() === 'completed' ? (
+                  <CheckCircle2 className="w-4 h-4 text-ok inline-block" />
+                ) : null,
+            },
+          ]}
+          data={jobs}
+          loading={loadingJobs}
+          pageSize={8}
+          searchPlaceholder="Filter background jobs..."
+          emptyTitle="Job queue is clear"
+          emptyDescription="Background export, backup, and notification jobs will appear here."
+        />
+      </section>
+
+      <ConfirmDialog
+        isOpen={Boolean(restoreTarget)}
+        onClose={() => setRestoreTarget(null)}
+        onConfirm={async () => {
+          if (!restoreTarget || !selectedInstId) return;
+          const ok = await postAction(
+            `/api/backups/${encodeURIComponent(selectedInstId)}/restore`,
+            { backupId: restoreTarget.id || restoreTarget.backupId },
+            'Backup restore initiated'
+          );
+          if (ok) setRestoreTarget(null);
+        }}
+        title="Restore Institute Snapshot"
+        message={`Restore backup "${restoreTarget?.id || restoreTarget?.backupId}"? This overwrites current institute data with the snapshot state.`}
+        confirmLabel="Confirm Restore"
+        variant="danger"
+        loading={busy}
+      />
     </div>
   );
 }
-

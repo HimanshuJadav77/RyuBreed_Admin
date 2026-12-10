@@ -14,7 +14,8 @@ import { csrfProtection } from './middleware/csrf.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Load environment configuration from admin-dashboard/.env reliably across working directories
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
+const isTestEnvEarly = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
+dotenv.config({ path: path.resolve(__dirname, '../.env'), override: !isTestEnvEarly });
 dotenv.config();
 
 const isProd = process.env.NODE_ENV === 'production';
@@ -24,12 +25,22 @@ if (isProd && (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.trim().
 const sessionSecret = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = 3000;
 
 app.set('views', path.join(__dirname, 'views'));
 app.set('view engine', 'ejs');
-// Trust upstream reverse proxies (Render, Railway, Nginx, Cloudflare) for accurate client IP resolution
-app.set('trust proxy', 1);
+// Trust upstream reverse proxies (Cloud Run, Nginx, Render, Railway, Cloudflare) for accurate protocol & IP resolution
+app.set('trust proxy', true);
+
+// Public health check (runs before session/CSRF so probes never block on session store)
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', service: 'ryubreed-admin-dashboard' });
+});
+
+// Static assets for React Vite build & legacy assets
+app.use('/public', express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, '../public/dist'), { index: false }));
+app.use('/assets', express.static(path.join(__dirname, '../public/dist/assets')));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -56,6 +67,18 @@ app.use(
   })
 );
 
+// Allow session cookies inside cross-site HTTPS iframes (e.g. embedded preview)
+app.use((req, res, next) => {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const isHttps = req.secure || forwardedProto === 'https';
+  if (isHttps && req.session?.cookie) {
+    req.session.cookie.secure = true;
+    req.session.cookie.sameSite = 'none';
+    req.session.cookie.partitioned = true;
+  }
+  next();
+});
+
 app.use(csrfProtection);
 
 // Expose public Firebase configuration for client-side Web Auth initialization
@@ -70,16 +93,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// Static assets for React Vite build & legacy assets
-app.use('/public', express.static(path.join(__dirname, 'public')));
-app.use(express.static(path.join(__dirname, '../public/dist'), { index: false }));
-app.use('/assets', express.static(path.join(__dirname, '../public/dist/assets')));
-
-// Public health check
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: 'ryubreed-admin-dashboard' });
-});
-
 // Client session check for React SPA
 app.get('/api/session', (req, res) => {
   res.json({
@@ -91,7 +104,7 @@ app.get('/api/session', (req, res) => {
 });
 
 // React SPA routes
-app.get(['/console', '/app'], (req, res) => {
+app.get(['/console', '/console/*', '/app', '/app/*'], (req, res) => {
   res.sendFile(path.join(__dirname, '../public/dist/index.html'));
 });
 
@@ -100,8 +113,8 @@ app.use('/auth', authRoutes);
 app.use('/', adminRoutes);
 
 if (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
-  app.listen(PORT, () => {
-    console.log(`[Admin Dashboard] Server running at http://localhost:${PORT}`);
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Admin Dashboard] Server running at http://0.0.0.0:${PORT}`);
   });
 }
 

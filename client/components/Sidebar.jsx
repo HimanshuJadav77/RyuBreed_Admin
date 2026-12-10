@@ -3,81 +3,274 @@ import {
   LayoutDashboard,
   Building2,
   CreditCard,
-  Sliders,
+  Layers,
   ToggleLeft,
-  Settings,
+  SlidersHorizontal,
   Megaphone,
-  FileSpreadsheet,
+  ArrowLeftRight,
   LifeBuoy,
-  ShieldAlert,
-  Users,
+  ScrollText,
+  ShieldCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
+  LogOut,
+  X,
 } from 'lucide-react';
-import { PERMISSIONS, hasPermission } from '../utils/rbac.js';
+import { hasPermission } from '../utils/rbac';
 
-const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard, permission: PERMISSIONS.VIEW_DASHBOARD },
-  { id: 'institutes', label: 'Institutes', icon: Building2, permission: PERMISSIONS.VIEW_INSTITUTES },
-  { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard, permission: PERMISSIONS.VIEW_SUBSCRIPTIONS },
-  { id: 'plans', label: 'Plans', icon: Sliders, permission: PERMISSIONS.VIEW_PLANS },
-  { id: 'features', label: 'Features', icon: ToggleLeft, permission: PERMISSIONS.VIEW_PLANS },
-  { id: 'app-config', label: 'App config', icon: Settings, permission: PERMISSIONS.VIEW_DASHBOARD },
-  { id: 'announcements', label: 'Announcements', icon: Megaphone, permission: PERMISSIONS.VIEW_DASHBOARD },
-  { id: 'data-transfer', label: 'Import / export', icon: FileSpreadsheet, permission: PERMISSIONS.EXPORT_DATA },
-  { id: 'support', label: 'Support', icon: LifeBuoy, permission: PERMISSIONS.VIEW_SUPPORT },
-  { id: 'audit', label: 'Audit log', icon: ShieldAlert, permission: PERMISSIONS.VIEW_AUDIT },
-  { id: 'admins', label: 'Admins', icon: Users, permission: PERMISSIONS.MANAGE_ADMINS },
+export const NAV_GROUPS = [
+  {
+    id: 'workspace',
+    label: 'Workspace',
+    items: [
+      { id: 'dashboard', label: 'Overview', icon: LayoutDashboard, permission: 'dashboard.view' },
+      { id: 'institutes', label: 'Institutes', icon: Building2, permission: 'institutes.view' },
+      { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard, permission: 'subscriptions.view' },
+    ],
+  },
+  {
+    id: 'platform',
+    label: 'Platform',
+    items: [
+      { id: 'plans', label: 'Plans', icon: Layers, permission: 'plans.view' },
+      { id: 'features', label: 'Features', icon: ToggleLeft, permission: 'features.view' },
+      { id: 'app-config', label: 'App Config', icon: SlidersHorizontal, permission: 'app_config.view' },
+      { id: 'announcements', label: 'Announcements', icon: Megaphone, permission: 'announcements.view' },
+    ],
+  },
+  {
+    id: 'operations',
+    label: 'Operations',
+    items: [
+      { id: 'data-transfer', label: 'Data Transfer', icon: ArrowLeftRight, permission: 'data_transfer.view' },
+      { id: 'support', label: 'Support & Ops', icon: LifeBuoy, permission: 'support.view' },
+      { id: 'audit', label: 'Audit Log', icon: ScrollText, permission: 'audit.view' },
+      { id: 'admins', label: 'Administrators', icon: ShieldCheck, permission: 'admins.view' },
+    ],
+  },
 ];
 
-export default function Sidebar({ user, currentTab, onSelectTab, mobileOpen, onCloseMobile }) {
-  const visibleItems = NAV_ITEMS.filter((item) => hasPermission(user, item.permission));
-  return (
-    <>
-      {/* Mobile Backdrop */}
-      {mobileOpen && (
-        <div
-          onClick={onCloseMobile}
-          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm md:hidden"
-        />
-      )}
+export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) =>
+  group.items.map((item) => ({ ...item, group: group.label }))
+);
 
-      <aside
-        className={`fixed md:sticky top-14 bottom-0 left-0 z-30 w-60 bg-zinc-950/95 backdrop-blur border-r border-zinc-800/80 flex flex-col justify-between py-4 transition-transform duration-300 ease-out md:translate-x-0 ${
-          mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
-        }`}
-        style={{ height: 'calc(100vh - 3.5rem)' }}
-      >
-        <nav aria-label="Admin navigation" className="px-3 space-y-1 flex-1 min-h-0 overflow-y-auto scroll-smooth">
-          {visibleItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = currentTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  onSelectTab(item.id);
-                  if (onCloseMobile) onCloseMobile();
-                }}
-                aria-current={isActive ? 'page' : undefined}
-                className={`group relative w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50 ${
-                  isActive
-                    ? 'bg-zinc-900 text-zinc-100 border border-zinc-800/80 shadow-sm'
-                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-                }`}
-              >
-                <span
-                  className={`absolute left-0 top-1/2 -translate-y-1/2 h-5 w-0.5 rounded-full bg-indigo-500 transition-opacity duration-200 ${
-                    isActive ? 'opacity-100' : 'opacity-0'
-                  }`}
-                  aria-hidden="true"
-                />
-                <Icon size={16} className={isActive ? 'text-indigo-400' : 'text-zinc-500 group-hover:text-zinc-400 transition-colors'} />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
-    </>
+function formatRole(role) {
+  if (!role) return 'Administrator';
+  return String(role)
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function SidebarContent({
+  activeTab,
+  onSelectTab,
+  user,
+  onLogout,
+  collapsed,
+  onToggleCollapse,
+  mobile = false,
+  onCloseMobile,
+}) {
+  const displayName = user?.name || user?.email?.split('@')[0] || 'Admin';
+  const initials = displayName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase();
+
+  return (
+    <div className="flex flex-col h-full bg-surface border-r border-line select-none">
+      {/* Brand Header */}
+      <div className="h-14 px-3.5 border-b border-line flex items-center justify-between gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => onSelectTab('dashboard')}
+          className="flex items-center gap-2.5 min-w-0 text-left group"
+        >
+          <img
+            src="/public/images/app_icon.png"
+            alt="RyuBreed Academia"
+            className="w-7 h-7 rounded-lg object-cover shrink-0 border border-line"
+          />
+          {!collapsed && (
+            <div className="min-w-0">
+              <p className="text-sm font-display font-bold tracking-tight text-ink truncate leading-none">
+                RyuBreed
+              </p>
+              <p className="text-[11px] text-ink-muted truncate mt-0.5 leading-none">
+                Admin Console
+              </p>
+            </div>
+          )}
+        </button>
+
+        {mobile ? (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-hover transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-hover transition-colors shrink-0"
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* Navigation Groups */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5" aria-label="Main navigation">
+        {NAV_GROUPS.map((group) => {
+          const visibleItems = group.items.filter((item) => hasPermission(user, item.permission));
+          if (visibleItems.length === 0) return null;
+
+          return (
+            <div key={group.id}>
+              {!collapsed && (
+                <p className="px-2.5 mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-ink-muted">
+                  {group.label}
+                </p>
+              )}
+              <div className="space-y-0.5">
+                {visibleItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectTab(item.id);
+                        if (mobile) onCloseMobile?.();
+                      }}
+                      title={collapsed ? item.label : undefined}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`w-full flex items-center ${
+                        collapsed ? 'justify-center px-2' : 'px-2.5'
+                      } py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap ${
+                        isActive
+                          ? 'bg-brand/12 text-brand'
+                          : 'text-ink-secondary hover:text-ink hover:bg-hover'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive ? 'text-brand' : 'text-ink-muted'
+                        }`}
+                      />
+                      {!collapsed && <span className="ml-2.5 truncate">{item.label}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </nav>
+
+      {/* Account Footer */}
+      <div className="p-2.5 border-t border-line shrink-0">
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={onLogout}
+            title="Sign out"
+            aria-label="Sign out"
+            className="w-full flex items-center justify-center p-2 rounded-lg text-ink-muted hover:text-danger hover:bg-danger/10 transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        ) : (
+          <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg bg-subtle/60 border border-line/70">
+            <div className="w-8 h-8 rounded-lg bg-brand/15 text-brand font-display font-semibold text-xs flex items-center justify-center shrink-0">
+              {initials || 'A'}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-ink truncate leading-snug">
+                {displayName}
+              </p>
+              <p className="text-[11px] text-ink-muted truncate leading-snug">
+                {formatRole(user?.role)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Sign out"
+              aria-label="Sign out"
+              className="p-1.5 rounded-md text-ink-muted hover:text-danger hover:bg-danger/10 transition-colors shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
+export default function Sidebar({
+  activeTab,
+  onSelectTab,
+  user,
+  onLogout,
+  collapsed,
+  onToggleCollapse,
+  mobileOpen,
+  onCloseMobile,
+}) {
+  return (
+    <>
+      {/* Desktop Rail */}
+      <aside
+        className={`hidden lg:block shrink-0 h-screen sticky top-0 transition-[width] duration-200 ${
+          collapsed ? 'w-[68px]' : 'w-[248px]'
+        }`}
+      >
+        <SidebarContent
+          activeTab={activeTab}
+          onSelectTab={onSelectTab}
+          user={user}
+          onLogout={onLogout}
+          collapsed={collapsed}
+          onToggleCollapse={onToggleCollapse}
+        />
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-[65] lg:hidden flex console-fade">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-[272px] max-w-[85vw] h-full shadow-modal">
+            <SidebarContent
+              activeTab={activeTab}
+              onSelectTab={onSelectTab}
+              user={user}
+              onLogout={onLogout}
+              collapsed={false}
+              mobile
+              onCloseMobile={onCloseMobile}
+            />
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}

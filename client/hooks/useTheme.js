@@ -4,15 +4,16 @@ const THEME_KEY = 'ryubreed-theme';
 
 export function getStoredTheme() {
   try {
-    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'black';
+    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
   } catch {
-    return 'black';
+    return 'dark';
   }
 }
 
 export function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.classList.toggle('dark', theme !== 'light');
+  const normalized = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = normalized;
+  document.documentElement.classList.toggle('dark', normalized === 'dark');
 }
 
 export default function useTheme() {
@@ -23,11 +24,11 @@ export default function useTheme() {
     try {
       localStorage.setItem(THEME_KEY, theme);
     } catch {
-      // Storage may be unavailable (private mode); theme still applies for the session.
+      // Storage may be unavailable in private browsing
     }
   }, [theme]);
 
-  const toggleTheme = () => setTheme((current) => (current === 'light' ? 'black' : 'light'));
+  const toggleTheme = () => setTheme((current) => (current === 'light' ? 'dark' : 'light'));
 
-  return [theme, toggleTheme];
+  return [theme, toggleTheme, setTheme];
 }

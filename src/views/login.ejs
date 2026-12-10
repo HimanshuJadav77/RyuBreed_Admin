@@ -1,241 +1,296 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark" data-theme="dark">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin Login — RyuBreed Academia</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/png" href="/public/images/app_icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
   <style>
-    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+    :root, html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-canvas: #090B10;
+      --bg-surface: #10131B;
+      --bg-elevated: #161B26;
+      --border: #212838;
+      --border-strong: #313A4F;
+      --ink: #F1F5F9;
+      --ink-secondary: #9BA7BB;
+      --ink-muted: #6A778E;
+      --brand: #6366F1;
+      --brand-hover: #818CF8;
+      --danger: #F87171;
+      --danger-bg: rgba(239, 68, 68, 0.12);
+      --danger-border: rgba(239, 68, 68, 0.3);
+    }
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg-canvas: #F5F6F8;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F8FAFC;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --ink: #0F172A;
+      --ink-secondary: #475569;
+      --ink-muted: #64748B;
+      --brand: #4F46E5;
+      --brand-hover: #4338CA;
+      --danger: #DC2626;
+      --danger-bg: rgba(220, 38, 38, 0.08);
+      --danger-border: rgba(220, 38, 38, 0.25);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      height: 64px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); }
+    .brand-title { font-family: "Plus Jakarta Sans", sans-serif; font-weight: 700; font-size: 14px; line-height: 1.1; }
+    .brand-sub { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+    .theme-btn {
+      width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg-surface); color: var(--ink-secondary); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 13px; transition: border-color 150ms ease, color 150ms ease;
+    }
+    .theme-btn:hover { border-color: var(--border-strong); color: var(--ink); }
+    main {
+      flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px;
+    }
+    .container { width: 100%; max-width: 420px; }
+    h1 {
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-size: 24px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 8px;
+    }
+    .subtitle { font-size: 14px; color: var(--ink-secondary); line-height: 1.55; margin-bottom: 24px; }
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px;
+    }
+    .alert {
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      color: var(--danger);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 13px;
+      line-height: 1.45;
+      margin-bottom: 18px;
+      display: none;
+    }
+    .alert.visible { display: block; }
+    .field { margin-bottom: 16px; }
+    label { display: block; font-size: 12px; font-weight: 500; color: var(--ink-secondary); margin-bottom: 6px; }
+    .input-wrap { position: relative; }
+    input[type="email"], input[type="password"], input[type="text"] {
+      width: 100%;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 14px;
+      color: var(--ink);
+      font-family: inherit;
+      outline: none;
+      transition: border-color 150ms ease;
+    }
+    input:focus { border-color: var(--brand); }
+    .toggle-pw {
+      position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+      background: none; border: none; color: var(--ink-muted); font-size: 12px;
+      cursor: pointer; padding: 4px;
+    }
+    .toggle-pw:hover { color: var(--ink); }
+    .submit-btn {
+      width: 100%;
+      height: 42px;
+      margin-top: 6px;
+      border: none;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 150ms ease, opacity 150ms ease;
+    }
+    .submit-btn:hover { background: var(--brand-hover); }
+    .submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .foot {
+      margin-top: 20px; text-align: center; font-size: 12px; color: var(--ink-muted);
+    }
   </style>
-  <!-- Firebase Web SDK (v10.12.0 Compat) -->
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
-</head>
-<body class="bg-zinc-950 text-zinc-100 min-h-screen flex items-center justify-center p-4 antialiased selection:bg-indigo-500/20 selection:text-indigo-200">
-  <div class="bg-zinc-900/60 border border-zinc-800/80 max-w-sm w-full rounded-xl p-6 shadow-2xl backdrop-blur-sm space-y-5">
-    <!-- Brand Header -->
-    <div class="text-center mb-6">
-      <img src="/public/images/app_logo.png" alt="RyuBreed Academia" class="inline-block w-12 h-12 object-contain mb-3">
-      <h1 class="text-lg font-semibold text-zinc-100 tracking-tight">RyuBreed Academia</h1>
-      <p class="text-xs text-zinc-500 font-mono mt-0.5">Admin Login • Management Console</p>
-    </div>
-
-    <!-- Server-Side Error Alert -->
-    <% if (error) { %>
-      <div id="serverErrorAlert" class="bg-red-950/40 border border-red-800/60 text-red-300 text-xs p-3 rounded-lg mb-4 flex items-center gap-2">
-        <i class="fa-solid fa-circle-exclamation flex-shrink-0"></i>
-        <span><%= error %></span>
-      </div>
-    <% } %>
-
-    <!-- Client-Side Error Alert -->
-    <div id="clientErrorAlert" class="hidden bg-red-950/40 border border-red-800/60 text-red-300 text-xs p-3 rounded-lg mb-4 flex items-center gap-2">
-      <i class="fa-solid fa-circle-exclamation flex-shrink-0"></i>
-      <span id="clientErrorText"></span>
-    </div>
-
-    <!-- Admin Email/Password Login Form -->
-    <form id="loginForm" action="/auth/login" method="POST" class="space-y-4" novalidate>
-      <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>" id="csrfToken">
-      <input type="hidden" name="idToken" id="idToken">
-
-      <!-- Email Field -->
-      <div>
-        <label for="email" class="block text-xs font-medium text-zinc-300 mb-1">
-          Administrator Email
-        </label>
-        <div class="relative">
-          <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-zinc-500 text-xs">
-            <i class="fa-solid fa-envelope"></i>
-          </span>
-          <input
-            type="email"
-            id="email"
-            name="email"
-            autocomplete="username"
-            placeholder="admin@ryubreed.com"
-            required
-            class="bg-zinc-950 border border-zinc-800 text-xs rounded-lg pl-9 pr-3 py-2 w-full focus:outline-none focus:border-indigo-500 text-zinc-200 transition-colors placeholder:text-zinc-600"
-          >
-        </div>
-      </div>
-
-      <!-- Password Field -->
-      <div>
-        <label for="password" class="block text-xs font-medium text-zinc-300 mb-1">
-          Password
-        </label>
-        <div class="relative">
-          <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-zinc-500 text-xs">
-            <i class="fa-solid fa-lock"></i>
-          </span>
-          <input
-            type="password"
-            id="password"
-            name="password"
-            autocomplete="current-password"
-            placeholder="••••••••••••"
-            required
-            class="bg-zinc-950 border border-zinc-800 text-xs rounded-lg pl-9 pr-10 py-2 w-full focus:outline-none focus:border-indigo-500 text-zinc-200 transition-colors placeholder:text-zinc-600"
-          >
-          <button
-            type="button"
-            id="togglePasswordBtn"
-            aria-label="Show password"
-            class="absolute inset-y-0 right-0 flex items-center pr-3 text-zinc-500 hover:text-zinc-300 transition-colors"
-          >
-            <i id="togglePasswordIcon" class="fa-solid fa-eye text-xs"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- Submit Button -->
-      <button
-        type="submit"
-        id="submitBtn"
-        class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs py-2 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
-      >
-        <i id="btnSpinner" class="fa-solid fa-circle-notch fa-spin hidden text-xs"></i>
-        <span id="btnText">Sign In as Administrator</span>
-      </button>
-
-      <!-- Security Notice -->
-      <div class="pt-3 border-t border-zinc-800/60 text-center">
-        <p class="text-[11px] text-zinc-500 flex items-center justify-center gap-1.5">
-          <i class="fa-solid fa-shield-halved text-indigo-400"></i>
-          <span>Dynamic Administrative Authorization Enforced</span>
-        </p>
-      </div>
-    </form>
-  </div>
-
-  <!-- Server-injected Firebase configuration payload -->
-  <script type="application/json" id="firebaseConfigData">
-    <%- JSON.stringify(locals.firebaseConfig || {}) %>
+  <script>
+    (() => {
+      try {
+        const theme = localStorage.getItem('ryubreed-theme') === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.classList.toggle('dark', theme === 'dark');
+      } catch (_) {}
+    })();
   </script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="/public/images/app_icon.png" alt="RyuBreed Academia" />
+      <div>
+        <div class="brand-title">RyuBreed Academia</div>
+        <div class="brand-sub">Operations Console</div>
+      </div>
+    </div>
+    <button type="button" id="themeToggle" class="theme-btn" aria-label="Toggle theme" title="Toggle theme">◐</button>
+  </header>
+
+  <main>
+    <div class="container">
+      <h1>Admin Login</h1>
+      <p class="subtitle">Sign in with your authorized RyuBreed administrator account to access the operations console.</p>
+
+      <div class="card">
+        <div id="errorBox" class="alert <%= typeof error !== 'undefined' && error ? 'visible' : '' %>" role="alert">
+          <%= typeof error !== 'undefined' && error ? error : '' %>
+        </div>
+
+        <form id="loginForm" method="POST" action="/auth/login" novalidate>
+          <input id="csrfInput" type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>" />
+          <input type="hidden" name="idToken" id="idTokenInput" value="" />
+
+          <div class="field">
+            <label for="emailInput">Administrator Email</label>
+            <input id="emailInput" type="email" autocomplete="email" placeholder="admin@ryubreed.com" required />
+          </div>
+
+          <div class="field">
+            <label for="passwordInput">Password</label>
+            <div class="input-wrap">
+              <input id="passwordInput" type="password" autocomplete="current-password" placeholder="Enter your password" style="padding-right:52px" required />
+              <button type="button" id="togglePw" class="toggle-pw">Show</button>
+            </div>
+          </div>
+
+          <button type="submit" id="submitBtn" class="submit-btn">Sign In as Administrator</button>
+        </form>
+      </div>
+
+      <p class="foot">Protected by Firebase Admin verification &amp; RBAC sessions</p>
+    </div>
+  </main>
 
   <script>
-    // Configuration parsed safely from application/json payload
-    const firebaseConfig = JSON.parse(document.getElementById('firebaseConfigData')?.textContent || '{}');
+    const firebaseConfig = <%- JSON.stringify(typeof firebaseConfig !== 'undefined' ? firebaseConfig : {}) %>;
 
-    const form = document.getElementById('loginForm');
-    const emailInput = document.getElementById('email');
-    const passwordInput = document.getElementById('password');
-    const idTokenInput = document.getElementById('idToken');
-    const submitBtn = document.getElementById('submitBtn');
-    const btnText = document.getElementById('btnText');
-    const btnSpinner = document.getElementById('btnSpinner');
-    const clientErrorAlert = document.getElementById('clientErrorAlert');
-    const clientErrorText = document.getElementById('clientErrorText');
-    const togglePasswordBtn = document.getElementById('togglePasswordBtn');
-    const togglePasswordIcon = document.getElementById('togglePasswordIcon');
-
-    // Password visibility toggle
-    togglePasswordBtn.addEventListener('click', () => {
-      const isPassword = passwordInput.type === 'password';
-      passwordInput.type = isPassword ? 'text' : 'password';
-      togglePasswordIcon.className = isPassword ? 'fa-solid fa-eye-slash text-xs' : 'fa-solid fa-eye text-xs';
-      togglePasswordBtn.setAttribute('aria-label', isPassword ? 'Hide password' : 'Show password');
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = next;
+      document.documentElement.classList.toggle('dark', next === 'dark');
+      try { localStorage.setItem('ryubreed-theme', next); } catch (_) {}
     });
 
-    function showError(message) {
-      clientErrorText.textContent = message;
-      clientErrorAlert.classList.remove('hidden');
-      const serverAlert = document.getElementById('serverErrorAlert');
-      if (serverAlert) serverAlert.classList.add('hidden');
-    }
+    const pwInput = document.getElementById('passwordInput');
+    const togglePw = document.getElementById('togglePw');
+    togglePw.addEventListener('click', () => {
+      const hidden = pwInput.type === 'password';
+      pwInput.type = hidden ? 'text' : 'password';
+      togglePw.textContent = hidden ? 'Hide' : 'Show';
+    });
 
-    function hideErrors() {
-      clientErrorAlert.classList.add('hidden');
-      const serverAlert = document.getElementById('serverErrorAlert');
-      if (serverAlert) serverAlert.classList.add('hidden');
-    }
+    const form = document.getElementById('loginForm');
+    const errorBox = document.getElementById('errorBox');
+    const submitBtn = document.getElementById('submitBtn');
 
-    function setLoading(isLoading) {
-      submitBtn.disabled = isLoading;
-      if (isLoading) {
-        btnSpinner.classList.remove('hidden');
-        btnText.textContent = 'Verifying Credentials...';
-      } else {
-        btnSpinner.classList.add('hidden');
-        btnText.textContent = 'Sign In as Administrator';
-      }
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.classList.add('visible');
     }
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      hideErrors();
+      errorBox.classList.remove('visible');
 
-      const email = emailInput.value.trim();
-      const password = passwordInput.value;
-
+      const email = document.getElementById('emailInput').value.trim();
+      const password = pwInput.value;
       if (!email || !password) {
-        showError('Please enter both your email address and password.');
+        showError('Enter both your administrator email and password.');
+        return;
+      }
+      if (!firebaseConfig || !firebaseConfig.apiKey) {
+        showError('Firebase Web API key is not configured.');
         return;
       }
 
-      setLoading(true);
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Verifying credentials...';
 
       try {
-        if (!firebaseConfig.apiKey) {
-          throw new Error('Firebase client configuration is unavailable. Please check system configuration.');
-        }
-
-        // Initialize Firebase Web App if not yet initialized
-        if (!firebase.apps || !firebase.apps.length) {
-          firebase.initializeApp(firebaseConfig);
-        }
-
-        const auth = firebase.auth();
-        // Clear persistence so client browser memory/storage does not retain credentials
-        await auth.setPersistence(firebase.auth.Auth.Persistence.NONE);
-
-        // 1. Authenticate with Firebase Email/Password
-        const userCredential = await auth.signInWithEmailAndPassword(email, password);
-
-        // 2. Automatically retrieve fresh Firebase ID token
-        const idToken = await userCredential.user.getIdToken(true);
-
-        // 3. Clear unnecessary client-side auth state after obtaining token
-        await auth.signOut();
-
-        // 4. Ensure CSRF token is fresh and synchronized with active server session (survives dev restarts)
-        try {
-          const csrfResp = await fetch('/auth/csrf-token');
-          if (csrfResp.ok) {
-            const csrfData = await csrfResp.json();
-            if (csrfData && csrfData.csrfToken) {
-              const csrfInput = document.getElementById('csrfToken');
-              if (csrfInput) csrfInput.value = csrfData.csrfToken;
-            }
+        const res = await fetch(
+          'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(firebaseConfig.apiKey),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password, returnSecureToken: true }),
           }
-        } catch (_) {}
-
-        // 5. Inject ID token into hidden input and submit form to Express backend
-        idTokenInput.value = idToken;
-        HTMLFormElement.prototype.submit.call(form);
-      } catch (err) {
-        setLoading(false);
-        let message = 'Authentication failed. Please verify your credentials.';
-
-        if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') {
-          message = 'Invalid email address or password. Please try again.';
-        } else if (err.code === 'auth/user-disabled') {
-          message = 'This administrator account has been disabled.';
-        } else if (err.code === 'auth/too-many-requests') {
-          message = 'Too many failed login attempts. Access is temporarily restricted. Please try again later.';
-        } else if (err.code === 'auth/network-request-failed') {
-          message = 'Network error: Unable to connect to Firebase Authentication service.';
-        } else if (err.message) {
-          message = err.message;
+        );
+        const data = await res.json();
+        if (!res.ok || !data.idToken) {
+          throw new Error(data?.error?.message || 'Invalid administrator email or password.');
         }
 
-        showError(message);
+        const csrfRes = await fetch('/auth/csrf-token', { credentials: 'same-origin' });
+        const csrfJson = csrfRes.ok ? await csrfRes.json() : {};
+        const token = csrfJson.csrfToken || document.getElementById('csrfInput').value;
+
+        const loginRes = await fetch('/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'x-csrf-token': token,
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ idToken: data.idToken, _csrf: token }),
+        });
+
+        const contentType = loginRes.headers.get('content-type') || '';
+        const loginData = contentType.includes('application/json')
+          ? await loginRes.json()
+          : { success: false, error: loginRes.status === 429 ? 'Too many login attempts. Please wait a minute and try again.' : 'Unexpected server response (' + loginRes.status + ').' };
+
+        if (!loginRes.ok || loginData.success === false) {
+          throw new Error(loginData.error || 'Access denied.');
+        }
+
+        // Verify the browser accepted the session cookie before navigating
+        const verifyRes = await fetch('/api/session', { credentials: 'same-origin' });
+        const verifyData = verifyRes.ok ? await verifyRes.json() : { authenticated: false };
+        if (!verifyData.authenticated) {
+          throw new Error('Sign-in succeeded, but your browser blocked the session cookie inside this embedded preview. Please open the app in a new tab or allow cookies for this site.');
+        }
+
+        window.location.href = loginData.redirect || '/';
+      } catch (err) {
+        showError(err.message || 'Authentication failed.');
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Sign In as Administrator';
       }
     });
   </script>

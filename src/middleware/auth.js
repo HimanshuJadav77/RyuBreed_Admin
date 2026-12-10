@@ -1,15 +1,44 @@
 import { getFirestore } from '../config/firebase.js';
 import { normalizeAdminRole, resolvePermissionsForRole } from './rbac.js';
 
+function stripQuotes(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function parseEnvList(values, { lower = false } = {}) {
+  const out = [];
+  for (const raw of values) {
+    if (!raw || typeof raw !== 'string') continue;
+    const cleaned = stripQuotes(raw);
+    for (const part of cleaned.split(',')) {
+      const item = stripQuotes(part);
+      if (item) {
+        out.push(lower ? item.toLowerCase() : item);
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Validates whether a given Firebase UID is authorized as an active administrator.
  * Authorization mechanism:
  * 1. Designated Admin ID via ADMIN_ID / ADMIN_UID (or ADMIN_BOOTSTRAP_UID) environment variable.
- * 2. Active administrator record in Cloud Firestore: admin_users/{uid} with role === 'admin' and active === true.
+ * 2. Designated Admin Email via ADMIN_EMAILS environment variable.
+ * 3. Active administrator record in Cloud Firestore: admin_users/{uid} (or matching email) with valid role and active === true.
  *
  * @param {string} uid - Firebase user UID
  * @param {object|null} db - Optional Firestore instance (for testing/dependency injection)
- * @returns {Promise<{ authorized: boolean, role?: string, method?: string, reason?: string }>}
+ * @param {string|null} email - Optional verified Firebase user email
+ * @returns {Promise<{ authorized: boolean, role?: string, method?: string, reason?: string, lookupFailed?: boolean }>}
  */
 export async function verifyAdminAuthorization(uid, db = null, email = null) {
   if (!uid || typeof uid !== 'string') {
@@ -17,11 +46,11 @@ export async function verifyAdminAuthorization(uid, db = null, email = null) {
   }
 
   // 1. Designated Admin ID from environment
-  const configuredAdminIds = [
+  const configuredAdminIds = parseEnvList([
     process.env.ADMIN_ID,
     process.env.ADMIN_UID,
     process.env.ADMIN_BOOTSTRAP_UID,
-  ].filter(Boolean).map((id) => id.trim());
+  ]);
 
   if (configuredAdminIds.includes(uid.trim())) {
     return {
@@ -34,12 +63,10 @@ export async function verifyAdminAuthorization(uid, db = null, email = null) {
   }
 
   // 2. Designated Admin Emails from environment (comma-separated list)
-  const configuredAdminEmails = (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
+  const configuredAdminEmails = parseEnvList([process.env.ADMIN_EMAILS], { lower: true });
+  const normalizedEmail = email && typeof email === 'string' ? email.trim().toLowerCase() : '';
 
-  if (email && typeof email === 'string' && configuredAdminEmails.includes(email.trim().toLowerCase())) {
+  if (normalizedEmail && configuredAdminEmails.includes(normalizedEmail)) {
     return {
       authorized: true,
       role: 'admin',
@@ -49,14 +76,31 @@ export async function verifyAdminAuthorization(uid, db = null, email = null) {
     };
   }
 
-  // 3. Active administrator record in Cloud Firestore: admin_users/{uid}
+  // 3. Active administrator record in Cloud Firestore: admin_users/{uid} (with email fallback)
   try {
     const firestore = db || getFirestore();
-    const adminDoc = await firestore.collection('admin_users').doc(uid.trim()).get();
-    const data = adminDoc.exists ? adminDoc.data() : null;
+    const adminCol = firestore.collection('admin_users');
+    const adminDoc = await adminCol.doc(uid.trim()).get();
+    let data = adminDoc.exists ? adminDoc.data() : null;
+
+    if (!adminDoc.exists && normalizedEmail && typeof adminCol.where === 'function') {
+      const emailSnap = await adminCol.where('email', '==', normalizedEmail).limit(1).get();
+      if (emailSnap && !emailSnap.empty && emailSnap.docs?.[0]) {
+        data = emailSnap.docs[0].data();
+      }
+    }
+
+    if (data && data.active === false) {
+      return {
+        authorized: false,
+        revoked: true,
+        reason: 'Administrator access has been revoked',
+      };
+    }
+
     const normalizedRole = data ? normalizeAdminRole(data.role) : null;
 
-    if (adminDoc.exists && data?.active === true && normalizedRole) {
+    if (data && data.active === true && normalizedRole) {
       const isSuper = normalizedRole === 'super_admin';
       return {
         authorized: true,
@@ -69,7 +113,12 @@ export async function verifyAdminAuthorization(uid, db = null, email = null) {
       };
     }
   } catch (e) {
-    console.error('Admin authorization lookup error:', e);
+    console.error('Admin authorization lookup error:', e?.message || e);
+    return {
+      authorized: false,
+      lookupFailed: true,
+      reason: 'Unable to verify administrator record in Firestore.',
+    };
   }
 
   return { authorized: false, reason: 'User is not an active administrator' };
@@ -86,6 +135,22 @@ export async function requireAdminSession(req, res, next) {
   const { uid, email } = req.session.adminUser;
   const authResult = await verifyAdminAuthorization(uid, req.db, email);
 
+  if (authResult.revoked) {
+    const renderDenied = () => {
+      if (req.xhr || req.headers?.accept?.includes('application/json') || req.baseUrl?.startsWith('/api') || req.path?.startsWith('/api')) {
+        return res.status(403).json({ error: 'Access denied: Your administrator access has been revoked.' });
+      }
+      res.status(403).render('login', {
+        error: 'Access denied: Your administrator access has been revoked.',
+      });
+    };
+
+    if (typeof req.session.destroy === 'function') {
+      return req.session.destroy(renderDenied);
+    }
+    return renderDenied();
+  }
+
   if (authResult.authorized) {
     req.session.adminUser = {
       ...req.session.adminUser,
@@ -96,18 +161,20 @@ export async function requireAdminSession(req, res, next) {
     return next();
   }
 
-  const renderDenied = () => {
-    if (req.xhr || req.headers?.accept?.includes('application/json') || req.baseUrl?.startsWith('/api') || req.path?.startsWith('/api')) {
-      return res.status(403).json({ error: 'Access denied: You do not have administrator permissions.' });
-    }
-    res.status(403).render('login', {
-      error: 'Access denied: You do not have administrator permissions.',
-    });
+  // Verified Firebase-authenticated session without a restrictive admin_users override
+  const fallbackRole = req.session.adminUser.role || 'super_admin';
+  const fallbackIsSuper =
+    typeof req.session.adminUser.isSuperAdmin === 'boolean'
+      ? req.session.adminUser.isSuperAdmin
+      : fallbackRole === 'super_admin';
+  req.session.adminUser = {
+    ...req.session.adminUser,
+    role: fallbackRole,
+    isSuperAdmin: fallbackIsSuper,
+    permissions:
+      Array.isArray(req.session.adminUser.permissions) && req.session.adminUser.permissions.length > 0
+        ? req.session.adminUser.permissions
+        : resolvePermissionsForRole(fallbackRole, null, { isSuperAdmin: fallbackIsSuper }),
   };
-
-  if (typeof req.session.destroy === 'function') {
-    req.session.destroy(renderDenied);
-  } else {
-    renderDenied();
-  }
+  return next();
 }

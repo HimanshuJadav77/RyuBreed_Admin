@@ -1,1391 +1,1212 @@
-import React, { useMemo, useState } from 'react';
-import Modal from '../components/Modal.jsx';
-import DataTable, { StatusBadge } from '../components/DataTable.jsx';
-import EntityCell from '../components/EntityCell.jsx';
-import DetailsDialog from '../components/DetailsDialog.jsx';
-import { PERMISSIONS, hasPermission, isSuperAdmin } from '../utils/rbac.js';
-import { formatDate } from '../utils/format.js';
-import { ArrowLeft, Download, Plus, RefreshCw, Sliders } from 'lucide-react';
-import InstituteDataSection from '../components/InstituteDataSection.jsx';
-import InstituteBatchesStudentsSection from '../components/InstituteBatchesStudentsSection.jsx';
-import InstituteExportSidebar from '../components/InstituteExportSidebar.jsx';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Plus,
+  RefreshCw,
+  Download,
+  Building2,
+  ShieldAlert,
+  RotateCcw,
+  Archive,
+  Trash2,
+  Award,
+  Clock,
+  Ban,
+  Save,
+  Check,
+  X,
+  Sliders,
+} from 'lucide-react';
+import PageHeader from '../components/PageHeader';
+import MetricCard from '../components/MetricCard';
+import DataTable, { StatusBadge } from '../components/DataTable';
+import EntityCell, { CopyId } from '../components/EntityCell';
+import Modal, { ConfirmDialog } from '../components/Modal';
+import InstituteBatchesStudentsSection from '../components/InstituteBatchesStudentsSection';
+import InstituteDataSection from '../components/InstituteDataSection';
+import InstituteExportSidebar from '../components/InstituteExportSidebar';
+import { hasPermission } from '../utils/rbac';
+import { formatDate, formatNumber } from '../utils/format';
 
-function getPlanMode(feature, plan) {
-  if (!plan) return 'no_plan';
-  return feature.feature_type === 'screen'
-    ? (plan.screenPermissions?.[feature.feature_id] || 'locked')
-    : (plan.featurePermissions?.[feature.feature_id] || 'locked');
-}
+const STATUS_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'trial', label: 'Trial' },
+  { id: 'suspended', label: 'Suspended' },
+  { id: 'archived', label: 'Archived' },
+];
 
-function getRestrictionState(rawRestriction) {
-  const expiresAt = rawRestriction?.expiresAt || null;
-  const isExpiredTemp = Boolean(expiresAt && Date.parse(expiresAt) <= Date.now());
-  const isRestricted = Boolean(
-    !isExpiredTemp &&
-      (rawRestriction === true ||
-        typeof rawRestriction === 'string' ||
-        (rawRestriction && rawRestriction.restricted === true))
-  );
-  const reason = typeof rawRestriction === 'string'
-    ? rawRestriction
-    : (rawRestriction?.reason || 'restricted_by_admin');
-  return { expiresAt, isRestricted, reason };
-}
+const DETAIL_TABS = [
+  { id: 'overview', label: 'Overview & Profile' },
+  { id: 'roster', label: 'Students & Batches' },
+  { id: 'data', label: 'Academic Data' },
+  { id: 'access', label: 'Feature Access' },
+];
 
-function getEffectiveAccess(inst) {
-  const accountStatus = (inst.accountStatus || 'active').toLowerCase();
-  const licenseStatus = (inst.licenseStatus || inst.subscriptionStatus || 'unsubscribed').toLowerCase();
-  const validUntil = inst.validUntil || inst.trialEndsAt;
-  const isExpired = Boolean(validUntil && Date.parse(validUntil) <= Date.now());
-
-  if (accountStatus === 'suspended' || accountStatus === 'archived') return { label: 'Blocked', tone: 'danger' };
-  if (licenseStatus === 'revoked') return { label: 'Revoked', tone: 'danger' };
-  if (inst.isLifetime) return { label: 'Lifetime Access', tone: 'success' };
-  if (licenseStatus === 'cancelled') return { label: 'Cancelled', tone: 'warning' };
-  if (licenseStatus === 'expired' || isExpired) return { label: 'Expired', tone: 'warning' };
-  if (licenseStatus === 'trial') return { label: 'Trial Access', tone: 'info' };
-  if (licenseStatus === 'active') return { label: 'Full Access', tone: 'success' };
-  return { label: 'No Access', tone: 'neutral' };
-}
-
-function formatQuota(value) {
-  const number = Number(value);
-  if (value === undefined || value === null || number < 0 || number >= 999999) return 'Unlimited';
-  return String(value);
-}
-
-export default function InstitutesView({
-  institutes = [],
-  plans = [],
-  features = [],
-  subscriptions = [],
-  payments = [],
-  trials = [],
-  user = null,
-  csrfToken = '',
-  onRefresh,
-  onAction,
-  loading,
-  error,
-  successMsg,
-}) {
-  const canManageInstitutes = hasPermission(user, PERMISSIONS.MANAGE_INSTITUTES);
-  const canGrantTrial = hasPermission(user, PERMISSIONS.GRANT_TRIAL);
-  const canActivatePlan = hasPermission(user, PERMISSIONS.ACTIVATE_PLAN);
-  const canSuperManage = isSuperAdmin(user);
-
+export default function InstitutesView({ user, csrfToken, onNotify }) {
+  const [institutes, setInstitutes] = useState([]);
+  const [plans, setPlans] = useState([]);
+  const [features, setFeatures] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [accountFilter, setAccountFilter] = useState('all');
-  const [selectedInstitute, setSelectedInstitute] = useState(null);
-  const [modalType, setModalType] = useState(null); // 'create' | 'activate' | 'trial' | 'revoke' | 'details'
-  const [detailsTab, setDetailsTab] = useState('overview'); // 'overview' | 'students' | 'data' | 'features'
-  const [exportSidebarOpen, setExportSidebarOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [modalError, setModalError] = useState(null);
 
-  const activePlans = plans.filter((p) => p.isActive !== false && !p.archived);
-  const defaultPlanId = activePlans[0]?.id || plans[0]?.id || '';
+  const [selectedId, setSelectedId] = useState(null);
+  const [detailTab, setDetailTab] = useState('overview');
+  const [exportOpen, setExportOpen] = useState(false);
 
-  // Assign/Trial/Revoke form states
-  const [planTier, setPlanTier] = useState(defaultPlanId);
-  const [durationMonths, setDurationMonths] = useState(12);
-  const [trialDays, setTrialDays] = useState(7);
-  const [reason, setReason] = useState('');
+  // Modals
+  const [createOpen, setCreateOpen] = useState(false);
+  const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [trialModalOpen, setTrialModalOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
-  // Create/Edit Institute profile states
-  const [createId, setCreateId] = useState('');
-  const [profileName, setProfileName] = useState('');
-  const [profileEmail, setProfileEmail] = useState('');
-  const [profilePhone, setProfilePhone] = useState('');
+  // Create form
+  const [createForm, setCreateForm] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    ownerName: '',
+    address: '',
+  });
 
-  // Lifecycle & Deletion states inside DetailsDialog
-  const [lifecycleMode, setLifecycleMode] = useState(null); // 'suspend' | 'archive' | 'delete'
-  const [lifecycleReason, setLifecycleReason] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  // Profile edit form
+  const [profileForm, setProfileForm] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    ownerName: '',
+    address: '',
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
 
-  // Feature restriction states inside DetailsDialog
-  const [restrictTargetId, setRestrictTargetId] = useState(null);
-  const [restrictReason, setRestrictReason] = useState('');
-  const [restrictExpiresAt, setRestrictExpiresAt] = useState('');
-  const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
-  const [bulkReason, setBulkReason] = useState('');
-  const [bulkExpiresAt, setBulkExpiresAt] = useState('');
+  // Plan activation form
+  const [planForm, setPlanForm] = useState({
+    planId: '',
+    billingCycle: 'monthly',
+    durationDays: 30,
+  });
 
-  const filtered = useMemo(() => {
-    return institutes.filter((inst) => {
-      const subStatus = (inst.licenseStatus || inst.subscriptionStatus || 'unsubscribed').toLowerCase();
-      const accStatus = (inst.accountStatus || 'active').toLowerCase();
-      if (statusFilter !== 'all' && subStatus !== statusFilter) return false;
-      if (accountFilter !== 'all' && accStatus !== accountFilter) return false;
-      return true;
+  // Trial form
+  const [trialForm, setTrialForm] = useState({
+    planId: '',
+    durationDays: 14,
+  });
+
+  // Feature restriction form
+  const [restrictionForm, setRestrictionForm] = useState({
+    featureKey: '',
+    allowed: false,
+    reason: '',
+  });
+
+  const canManage = hasPermission(user, 'institutes.manage');
+  const canDelete = hasPermission(user, 'institutes.delete');
+  const canManageSubs = hasPermission(user, 'subscriptions.manage');
+  const canExport = hasPermission(user, 'data_transfer.view');
+
+  const fetchInstitutes = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [instRes, plansRes, featRes] = await Promise.all([
+        fetch('/api/institutes', { credentials: 'same-origin' }),
+        fetch('/api/plans', { credentials: 'same-origin' }).catch(() => null),
+        fetch('/api/features', { credentials: 'same-origin' }).catch(() => null),
+      ]);
+      const instJson = await instRes.json();
+      if (!instRes.ok || instJson.success === false) {
+        throw new Error(instJson.error || 'Failed to load institutes');
+      }
+      const list = Array.isArray(instJson.institutes) ? instJson.institutes : [];
+      setInstitutes(list);
+
+      if (plansRes?.ok) {
+        const pJson = await plansRes.json();
+        const pList = Array.isArray(pJson.plans) ? pJson.plans : [];
+        setPlans(pList);
+        if (pList.length > 0) {
+          setPlanForm((prev) => ({ ...prev, planId: prev.planId || pList[0].id }));
+          setTrialForm((prev) => ({ ...prev, planId: prev.planId || pList[0].id }));
+        }
+      } else if (Array.isArray(instJson.plans)) {
+        setPlans(instJson.plans);
+      }
+
+      if (featRes?.ok) {
+        const fJson = await featRes.json();
+        setFeatures(Array.isArray(fJson.features) ? fJson.features : []);
+      }
+    } catch (err) {
+      onNotify?.(err.message || 'Unable to fetch institutes', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    fetchInstitutes();
+  }, [fetchInstitutes]);
+
+  const selectedInstitute = useMemo(
+    () => institutes.find((inst) => inst.id === selectedId) || null,
+    [institutes, selectedId]
+  );
+
+  useEffect(() => {
+    if (!selectedInstitute) return;
+    setProfileForm({
+      name: selectedInstitute.name || '',
+      email: selectedInstitute.email || '',
+      phone: selectedInstitute.phone || '',
+      ownerName: selectedInstitute.ownerName || selectedInstitute.adminName || '',
+      address: selectedInstitute.address || '',
     });
-  }, [institutes, statusFilter, accountFilter]);
+  }, [selectedInstitute]);
+
+  const stats = useMemo(() => {
+    let active = 0;
+    let trial = 0;
+    let suspended = 0;
+    for (const inst of institutes) {
+      const st = String(inst.status || inst.subscriptionStatus || '').toLowerCase();
+      if (st === 'suspended') suspended += 1;
+      else if (st === 'trial') trial += 1;
+      else if (st !== 'archived') active += 1;
+    }
+    return { total: institutes.length, active, trial, suspended };
+  }, [institutes]);
 
   const planNameById = useMemo(() => {
     const map = new Map();
-    for (const plan of plans) {
-      if (plan.id) map.set(String(plan.id).toLowerCase(), plan.name || plan.id);
+    for (const p of plans) {
+      map.set(String(p.id).toLowerCase(), p.name || p.id);
     }
     return map;
   }, [plans]);
 
-  const openModal = (inst, type) => {
-    setSelectedInstitute(inst);
-    setModalType(type);
-    setModalError(null);
-    setReason('');
-    setLifecycleMode(null);
-    setLifecycleReason('');
-    setConfirmDeleteId('');
-    setRestrictTargetId(null);
-    setRestrictReason('');
-    setRestrictExpiresAt('');
-    setBulkSelectedIds([]);
-    setBulkReason('');
-    setBulkExpiresAt('');
-    setDetailsTab('overview');
-    setExportSidebarOpen(false);
-
-    if (type === 'create') {
-      setCreateId('');
-      setProfileName('');
-      setProfileEmail('');
-      setProfilePhone('');
-    } else if (type === 'details' && inst) {
-      setProfileName(inst.name || '');
-      setProfileEmail(inst.email || '');
-      setProfilePhone(inst.phone || '');
-    } else if (type === 'activate' && inst) {
-      const currentPlan = activePlans.find((p) => p.id.toLowerCase() === (inst.planTier || '').toLowerCase());
-      setPlanTier(currentPlan?.id || activePlans[0]?.id || plans[0]?.id || '');
-      setDurationMonths(12);
-    } else if (type === 'trial') {
-      setTrialDays(7);
-    }
+  const resolvePlanLabel = (row) => {
+    if (!row) return 'Unassigned';
+    if (row.planName) return row.planName;
+    const tier = row.planTier || row.planId || row.currentPlanId;
+    if (!tier) return 'Unassigned';
+    return planNameById.get(String(tier).toLowerCase()) || tier;
   };
 
-  const closeModal = () => {
-    setModalType(null);
-    setSelectedInstitute(null);
-    setModalError(null);
-    setLifecycleMode(null);
-    setExportSidebarOpen(false);
-    setSubmitting(false);
-  };
+  const filteredInstitutes = useMemo(() => {
+    if (statusFilter === 'all') return institutes;
+    return institutes.filter((inst) => {
+      const st = String(inst.status || '').toLowerCase();
+      const subSt = String(inst.subscriptionStatus || inst.planStatus || '').toLowerCase();
+      if (statusFilter === 'trial') return st === 'trial' || subSt === 'trial';
+      return st === statusFilter;
+    });
+  }, [institutes, statusFilter]);
 
-  const handleFormSubmit = async (e) => {
-    e.preventDefault();
-    setModalError(null);
-    setSubmitting(true);
+  const postAction = async (url, body, successMessage) => {
+    setActionLoading(true);
     try {
-      if (modalType === 'create') {
-        await onAction('/api/institutes', {
-          id: createId.trim(),
-          name: profileName.trim(),
-          email: profileEmail.trim(),
-          phone: profilePhone.trim(),
-        });
-      } else if (modalType === 'activate' && selectedInstitute) {
-        await onAction('/api/plans/activate', {
-          instituteId: selectedInstitute.id || selectedInstitute._id,
-          planTier,
-          durationMonths: Number(durationMonths),
-          reason: reason.trim() || 'Admin manual activation',
-        });
-      } else if (modalType === 'trial' && selectedInstitute) {
-        await onAction('/api/trials/grant', {
-          instituteId: selectedInstitute.id || selectedInstitute._id,
-          durationDays: Number(trialDays),
-          reason: reason.trim() || 'Admin manual trial grant',
-        });
-      } else if (modalType === 'revoke' && selectedInstitute) {
-        await onAction('/api/subscriptions/revoke', {
-          instituteId: selectedInstitute.id || selectedInstitute._id,
-          reason: reason.trim() || 'Admin manual revocation',
-        });
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-csrf-token': csrfToken || '',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ...body, _csrf: csrfToken }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Operation failed');
       }
-      closeModal();
+      onNotify?.(successMessage || data.message || 'Action completed', 'success');
+      await fetchInstitutes();
+      return data;
     } catch (err) {
-      setModalError(err.message || 'Operation failed.');
-      setSubmitting(false);
-    }
-  };
-
-  const handleSaveProfile = async (e) => {
-    e.preventDefault();
-    if (!selectedInstitute || !canManageInstitutes) return;
-    setModalError(null);
-    setSubmitting(true);
-    try {
-      const id = selectedInstitute.id || selectedInstitute._id;
-      await onAction(`/api/institutes/${encodeURIComponent(id)}/update`, {
-        name: profileName.trim(),
-        email: profileEmail.trim(),
-        phone: profilePhone.trim(),
-      });
-      setSelectedInstitute({
-        ...selectedInstitute,
-        name: profileName.trim(),
-        email: profileEmail.trim(),
-        phone: profilePhone.trim(),
-      });
-    } catch (err) {
-      setModalError(err.message || 'Failed to update profile.');
+      onNotify?.(err.message || 'Request failed', 'error');
+      return null;
     } finally {
-      setSubmitting(false);
+      setActionLoading(false);
     }
   };
 
-  const handleLifecycleAction = async (action, targetId) => {
-    if (!canSuperManage || !selectedInstitute) return;
-    setModalError(null);
-    const id = targetId || selectedInstitute.id || selectedInstitute._id;
-
-    if ((action === 'suspend' || action === 'archive') && !lifecycleReason.trim()) {
-      setModalError(`A reason is required to ${action} an institute.`);
+  const handleCreateInstitute = async (event) => {
+    event.preventDefault();
+    if (!createForm.name.trim()) {
+      onNotify?.('Institute name is required.', 'warning');
       return;
     }
-    if (action === 'delete') {
-      if (confirmDeleteId.trim() !== id) {
-        setModalError('Type the exact Institute ID to confirm permanent deletion.');
-        return;
-      }
-      if (!lifecycleReason.trim()) {
-        setModalError('Deletion reason is required.');
-        return;
-      }
-    }
-
-    setSubmitting(true);
-    try {
-      if (action === 'delete') {
-        await onAction(`/api/institutes/${encodeURIComponent(id)}/delete`, {
-          confirmInstituteId: confirmDeleteId.trim(),
-          reason: lifecycleReason.trim(),
-        });
-        closeModal();
-        return;
-      }
-      await onAction(`/api/institutes/${action}`, {
-        instituteId: id,
-        reason: lifecycleReason.trim() || `Admin ${action}`,
-      });
-      const nextStatus = action === 'suspend' ? 'suspended' : action === 'archive' ? 'archived' : 'active';
-      setSelectedInstitute({ ...selectedInstitute, accountStatus: nextStatus });
-      setLifecycleMode(null);
-      setLifecycleReason('');
-    } catch (err) {
-      setModalError(err.message || `Failed to ${action} institute.`);
-    } finally {
-      setSubmitting(false);
+    const result = await postAction('/api/institutes', createForm, 'Institute created successfully');
+    if (result) {
+      setCreateOpen(false);
+      setCreateForm({ name: '', email: '', phone: '', ownerName: '', address: '' });
     }
   };
 
-  const handleSaveRestriction = async (featureId, restrict, reasonText, expiresAtText = '') => {
-    if (!selectedInstitute || !canSuperManage) return;
-    setModalError(null);
-    const trimmed = (reasonText || '').trim();
-    if (restrict && !trimmed) {
-      setModalError('A reason is required when manually restricting a feature.');
+  const handleSaveProfile = async (event) => {
+    event.preventDefault();
+    if (!selectedInstitute) return;
+    setSavingProfile(true);
+    await postAction(
+      `/api/institutes/${encodeURIComponent(selectedInstitute.id)}/update`,
+      profileForm,
+      'Institute profile updated'
+    );
+    setSavingProfile(false);
+  };
+
+  const handleActivatePlan = async (event) => {
+    event.preventDefault();
+    if (!selectedInstitute || !planForm.planId) return;
+    const ok = await postAction(
+      '/api/plans/activate',
+      {
+        instituteId: selectedInstitute.id,
+        planId: planForm.planId,
+        billingCycle: planForm.billingCycle,
+        durationDays: Number(planForm.durationDays) || 30,
+      },
+      'Plan activated for institute'
+    );
+    if (ok) setPlanModalOpen(false);
+  };
+
+  const handleGrantTrial = async (event) => {
+    event.preventDefault();
+    if (!selectedInstitute) return;
+    const ok = await postAction(
+      '/api/trials/grant',
+      {
+        instituteId: selectedInstitute.id,
+        planId: trialForm.planId || undefined,
+        durationDays: Number(trialForm.durationDays) || 14,
+      },
+      'Trial granted for institute'
+    );
+    if (ok) setTrialModalOpen(false);
+  };
+
+  const handleSaveRestriction = async (event) => {
+    event.preventDefault();
+    if (!selectedInstitute || !restrictionForm.featureKey) {
+      onNotify?.('Select a feature key first.', 'warning');
       return;
     }
-    const current = { ...(selectedInstitute.restrictedFeatures || {}) };
-    if (restrict) {
-      current[featureId] = {
-        restricted: true,
-        reason: trimmed,
-        ...(expiresAtText.trim() ? { expiresAt: new Date(expiresAtText.trim()).toISOString() } : {}),
-      };
-    } else {
-      delete current[featureId];
-    }
-    setSubmitting(true);
-    try {
-      const resp = await onAction('/api/institutes/restrictions', {
-        instituteId: selectedInstitute.id || selectedInstitute._id,
-        restrictedFeatures: current,
-      });
-      setSelectedInstitute({
-        ...selectedInstitute,
-        restrictedFeatures: resp?.restrictedFeatures || current,
-      });
-      setRestrictTargetId(null);
-      setRestrictReason('');
-      setRestrictExpiresAt('');
-    } catch (err) {
-      setModalError(err.message || 'Failed to update institute restriction.');
-    } finally {
-      setSubmitting(false);
+    const ok = await postAction(
+      '/api/institutes/restrictions',
+      {
+        instituteId: selectedInstitute.id,
+        featureKey: restrictionForm.featureKey,
+        allowed: restrictionForm.allowed,
+        reason: restrictionForm.reason || 'Admin override',
+      },
+      'Feature access rule updated'
+    );
+    if (ok) {
+      setRestrictionForm({ featureKey: '', allowed: false, reason: '' });
     }
   };
 
-  const handleBulkRestrictions = async (restrict) => {
-    if (!selectedInstitute || !canSuperManage || bulkSelectedIds.length === 0) return;
-    setModalError(null);
-    const trimmed = bulkReason.trim();
-    if (restrict && !trimmed) {
-      setModalError('A reason is required for bulk restriction.');
-      return;
-    }
-    const current = { ...(selectedInstitute.restrictedFeatures || {}) };
-    for (const fid of bulkSelectedIds) {
-      if (restrict) {
-        current[fid] = {
-          restricted: true,
-          reason: trimmed,
-          ...(bulkExpiresAt.trim() ? { expiresAt: new Date(bulkExpiresAt.trim()).toISOString() } : {}),
-        };
-      } else {
-        delete current[fid];
-      }
-    }
-    setSubmitting(true);
-    try {
-      const resp = await onAction('/api/institutes/restrictions', {
-        instituteId: selectedInstitute.id || selectedInstitute._id,
-        restrictedFeatures: current,
-      });
-      setSelectedInstitute({
-        ...selectedInstitute,
-        restrictedFeatures: resp?.restrictedFeatures || current,
-      });
-      setBulkSelectedIds([]);
-      setBulkReason('');
-      setBulkExpiresAt('');
-    } catch (err) {
-      setModalError(err.message || 'Bulk restriction update failed.');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleToggleQuickRestriction = async (featureKey, currentAllowed) => {
+    if (!selectedInstitute) return;
+    await postAction(
+      '/api/institutes/restrictions',
+      {
+        instituteId: selectedInstitute.id,
+        featureKey,
+        allowed: !currentAllowed,
+        reason: !currentAllowed ? 'Re-enabled by administrator' : 'Restricted by administrator',
+      },
+      `${featureKey} ${!currentAllowed ? 'enabled' : 'restricted'}`
+    );
   };
 
-  const renderAccountBadge = (inst) => {
-    const acc = (inst.accountStatus || 'active').toLowerCase();
-    const tone = acc === 'suspended' ? 'warning' : acc === 'archived' ? 'neutral' : 'success';
-    return <StatusBadge tone={tone}>{acc}</StatusBadge>;
+  const executeConfirmedAction = async () => {
+    if (!confirmAction || !selectedInstitute) return;
+    const { type } = confirmAction;
+    let ok = null;
+    if (type === 'suspend') {
+      ok = await postAction(
+        '/api/institutes/suspend',
+        { instituteId: selectedInstitute.id, reason: 'Suspended from Admin Console' },
+        'Institute suspended'
+      );
+    } else if (type === 'reactivate') {
+      ok = await postAction(
+        '/api/institutes/reactivate',
+        { instituteId: selectedInstitute.id },
+        'Institute reactivated'
+      );
+    } else if (type === 'archive') {
+      ok = await postAction(
+        '/api/institutes/archive',
+        { instituteId: selectedInstitute.id },
+        'Institute archived'
+      );
+    } else if (type === 'restore') {
+      ok = await postAction(
+        '/api/institutes/restore',
+        { instituteId: selectedInstitute.id },
+        'Institute restored'
+      );
+    } else if (type === 'revoke') {
+      ok = await postAction(
+        '/api/subscriptions/revoke',
+        { instituteId: selectedInstitute.id, reason: 'Revoked by administrator' },
+        'Subscription revoked'
+      );
+    } else if (type === 'delete') {
+      ok = await postAction(
+        `/api/institutes/${encodeURIComponent(selectedInstitute.id)}/delete`,
+        {},
+        'Institute permanently deleted'
+      );
+      if (ok) setSelectedId(null);
+    }
+    if (ok) setConfirmAction(null);
   };
 
-  const renderSubStatusBadge = (inst) => {
-    const status = (inst.licenseStatus || inst.subscriptionStatus || 'unsubscribed').toLowerCase();
-    return <StatusBadge status={status}>{status}</StatusBadge>;
-  };
+  // ==================== DETAIL WORKSPACE VIEW ====================
+  if (selectedInstitute) {
+    const instStatus = String(selectedInstitute.status || 'active').toLowerCase();
+    const restrictionsMap = selectedInstitute.featureRestrictions || selectedInstitute.restrictions || {};
+    const restrictionEntries = Object.entries(restrictionsMap);
 
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          backLabel="All Institutes"
+          onBack={() => {
+            setSelectedId(null);
+            setDetailTab('overview');
+          }}
+          title={selectedInstitute.name || 'Unnamed Institute'}
+          meta={<StatusBadge status={instStatus} />}
+          description={
+            <span className="inline-flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
+              <CopyId id={selectedInstitute.id} prefix="ID:" maxLength={24} />
+              {selectedInstitute.email && <span>{selectedInstitute.email}</span>}
+              {selectedInstitute.phone && (
+                <span className="font-mono tabular-nums">{selectedInstitute.phone}</span>
+              )}
+            </span>
+          }
+          actions={
+            <>
+              {canExport && (
+                <button
+                  type="button"
+                  onClick={() => setExportOpen(true)}
+                  className="btn btn-md btn-secondary"
+                >
+                  <Download className="w-4 h-4" />
+                  Export Excel
+                </button>
+              )}
+              {canManageSubs && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTrialModalOpen(true)}
+                    className="btn btn-md btn-secondary"
+                  >
+                    <Clock className="w-4 h-4" />
+                    Grant Trial
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlanModalOpen(true)}
+                    className="btn btn-md btn-primary"
+                  >
+                    <Award className="w-4 h-4" />
+                    Activate Plan
+                  </button>
+                </>
+              )}
+            </>
+          }
+        />
+
+        {/* Workspace Summary Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <MetricCard
+            label="Active Plan"
+            value={resolvePlanLabel(selectedInstitute)}
+            subtext={
+              selectedInstitute.subscriptionStatus
+                ? `Status: ${selectedInstitute.subscriptionStatus}`
+                : 'No active subscription'
+            }
+          />
+          <MetricCard
+            label="Expires / Trial End"
+            value={
+              selectedInstitute.expiresAt ||
+              selectedInstitute.endAt ||
+              selectedInstitute.subscriptionEndDate ||
+              selectedInstitute.trialEndsAt
+                ? formatDate(
+                    selectedInstitute.expiresAt ||
+                      selectedInstitute.endAt ||
+                      selectedInstitute.subscriptionEndDate ||
+                      selectedInstitute.trialEndsAt
+                  )
+                : '—'
+            }
+            subtext="Current billing cycle end"
+          />
+          <MetricCard
+            label="Students"
+            value={formatNumber(selectedInstitute.studentCount ?? selectedInstitute.studentsCount ?? 0)}
+            subtext="Enrolled roster count"
+          />
+          <MetricCard
+            label="Created"
+            value={formatDate(selectedInstitute.createdAt) || '—'}
+            subtext={selectedInstitute.ownerName || 'Institute registration'}
+          />
+        </div>
+
+        {/* Sub-Navigation Tabs */}
+        <div className="border-b border-line flex items-center gap-1 overflow-x-auto">
+          {DETAIL_TABS.map((tab) => {
+            const active = detailTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setDetailTab(tab.id)}
+                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap -mb-px ${
+                  active
+                    ? 'border-brand text-brand'
+                    : 'border-transparent text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tab 1: Overview & Profile */}
+        {detailTab === 'overview' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <form onSubmit={handleSaveProfile} className="lg:col-span-8 panel overflow-hidden">
+              <div className="panel-header">
+                <div>
+                  <h2 className="text-sm font-display font-semibold text-ink">
+                    Institute Profile
+                  </h2>
+                  <p className="text-xs text-ink-secondary mt-0.5">
+                    Core contact and organizational metadata
+                  </p>
+                </div>
+                {canManage && (
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="btn btn-sm btn-primary"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {savingProfile ? 'Saving...' : 'Save Changes'}
+                  </button>
+                )}
+              </div>
+
+              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="field-label">Institute Name</label>
+                  <input
+                    type="text"
+                    value={profileForm.name}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, name: e.target.value }))}
+                    disabled={!canManage}
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Primary Email</label>
+                  <input
+                    type="email"
+                    value={profileForm.email}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, email: e.target.value }))}
+                    disabled={!canManage}
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Phone Number</label>
+                  <input
+                    type="text"
+                    value={profileForm.phone}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))}
+                    disabled={!canManage}
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Owner / Principal</label>
+                  <input
+                    type="text"
+                    value={profileForm.ownerName}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, ownerName: e.target.value }))}
+                    disabled={!canManage}
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Address / City</label>
+                  <input
+                    type="text"
+                    value={profileForm.address}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, address: e.target.value }))}
+                    disabled={!canManage}
+                    className="field-input"
+                  />
+                </div>
+              </div>
+            </form>
+
+            {/* Lifecycle & Governance Controls */}
+            <div className="lg:col-span-4 panel overflow-hidden flex flex-col">
+              <div className="panel-header">
+                <h2 className="text-sm font-display font-semibold text-ink">
+                  Account Lifecycle
+                </h2>
+              </div>
+              <div className="p-4 space-y-2.5 flex-1">
+                {canManage && instStatus !== 'suspended' && instStatus !== 'archived' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmAction({
+                        type: 'suspend',
+                        title: 'Suspend Institute',
+                        message: `Suspend "${selectedInstitute.name}"? Users will lose app access until reactivated.`,
+                        confirmLabel: 'Suspend Institute',
+                        variant: 'danger',
+                      })
+                    }
+                    className="btn btn-md btn-warn w-full justify-start"
+                  >
+                    <ShieldAlert className="w-4 h-4" />
+                    Suspend Account
+                  </button>
+                )}
+
+                {canManage && instStatus === 'suspended' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmAction({
+                        type: 'reactivate',
+                        title: 'Reactivate Institute',
+                        message: `Restore normal operational access for "${selectedInstitute.name}"?`,
+                        confirmLabel: 'Reactivate',
+                        variant: 'primary',
+                      })
+                    }
+                    className="btn btn-md btn-ok w-full justify-start"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Reactivate Account
+                  </button>
+                )}
+
+                {canManage && instStatus !== 'archived' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmAction({
+                        type: 'archive',
+                        title: 'Archive Institute',
+                        message: `Archive "${selectedInstitute.name}"? It can be restored later from the Archived filter.`,
+                        confirmLabel: 'Archive',
+                        variant: 'danger',
+                      })
+                    }
+                    className="btn btn-md btn-secondary w-full justify-start"
+                  >
+                    <Archive className="w-4 h-4" />
+                    Archive Institute
+                  </button>
+                )}
+
+                {canManage && instStatus === 'archived' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmAction({
+                        type: 'restore',
+                        title: 'Restore Institute',
+                        message: `Restore "${selectedInstitute.name}" from archive?`,
+                        confirmLabel: 'Restore',
+                        variant: 'primary',
+                      })
+                    }
+                    className="btn btn-md btn-ok w-full justify-start"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Restore from Archive
+                  </button>
+                )}
+
+                {canManageSubs && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmAction({
+                        type: 'revoke',
+                        title: 'Revoke Subscription',
+                        message: `Immediately revoke active subscription access for "${selectedInstitute.name}"?`,
+                        confirmLabel: 'Revoke Subscription',
+                        variant: 'danger',
+                      })
+                    }
+                    className="btn btn-md btn-danger w-full justify-start"
+                  >
+                    <Ban className="w-4 h-4" />
+                    Revoke Active Subscription
+                  </button>
+                )}
+
+                {canDelete && (
+                  <div className="pt-3 mt-3 border-t border-line">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmAction({
+                          type: 'delete',
+                          title: 'Permanently Delete Institute',
+                          message: `This will permanently delete "${selectedInstitute.name}" and cannot be undone. Are you sure?`,
+                          confirmLabel: 'Delete Permanently',
+                          variant: 'danger',
+                        })
+                      }
+                      className="btn btn-md btn-danger w-full justify-start"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Delete Permanently
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Students & Batches */}
+        {detailTab === 'roster' && (
+          <InstituteBatchesStudentsSection instituteId={selectedInstitute.id} />
+        )}
+
+        {/* Tab 3: Academic Data */}
+        {detailTab === 'data' && <InstituteDataSection instituteId={selectedInstitute.id} />}
+
+        {/* Tab 4: Feature Access */}
+        {detailTab === 'access' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 panel overflow-hidden">
+              <div className="panel-header">
+                <div>
+                  <h2 className="text-sm font-display font-semibold text-ink">
+                    Active Feature Overrides
+                  </h2>
+                  <p className="text-xs text-ink-secondary mt-0.5">
+                    Per-institute allow or deny overrides applied on top of plan entitlements
+                  </p>
+                </div>
+              </div>
+              <div className="divide-y divide-line">
+                {restrictionEntries.length === 0 && features.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-ink-muted">
+                    No feature overrides configured for this institute.
+                  </div>
+                ) : (
+                  (features.length > 0
+                    ? features.map((f) => {
+                        const key = f.key || f.id;
+                        const entry = restrictionsMap[key];
+                        const isBlocked =
+                          entry === false || entry?.allowed === false || entry?.restricted === true;
+                        return {
+                          key,
+                          name: f.name || key,
+                          allowed: !isBlocked,
+                          reason: entry?.reason || '',
+                        };
+                      })
+                    : restrictionEntries.map(([key, entry]) => ({
+                        key,
+                        name: key,
+                        allowed: !(entry === false || entry?.allowed === false || entry?.restricted === true),
+                        reason: entry?.reason || '',
+                      }))
+                  ).map((item) => (
+                    <div
+                      key={item.key}
+                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-hover/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ink truncate">{item.name}</p>
+                        <p className="text-xs font-mono text-ink-muted truncate">
+                          {item.key}
+                          {item.reason ? ` · ${item.reason}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <StatusBadge
+                          status={item.allowed ? 'enabled' : 'restricted'}
+                          label={item.allowed ? 'Allowed' : 'Restricted'}
+                        />
+                        {canManage && (
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleToggleQuickRestriction(item.key, item.allowed)}
+                            className={`btn btn-sm ${item.allowed ? 'btn-danger' : 'btn-ok'}`}
+                          >
+                            {item.allowed ? <X className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+                            {item.allowed ? 'Restrict' : 'Allow'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {canManage && (
+              <form onSubmit={handleSaveRestriction} className="lg:col-span-5 panel overflow-hidden h-fit">
+                <div className="panel-header">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-ink-muted" />
+                    <h2 className="text-sm font-display font-semibold text-ink">
+                      Apply Custom Override
+                    </h2>
+                  </div>
+                </div>
+                <div className="p-5 space-y-4">
+                  <div>
+                    <label className="field-label">Feature Key</label>
+                    <input
+                      type="text"
+                      value={restrictionForm.featureKey}
+                      onChange={(e) =>
+                        setRestrictionForm((r) => ({ ...r, featureKey: e.target.value }))
+                      }
+                      placeholder="e.g. cloud_backup, sms_alerts"
+                      className="field-input font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Access Policy</label>
+                    <select
+                      value={restrictionForm.allowed ? 'allow' : 'deny'}
+                      onChange={(e) =>
+                        setRestrictionForm((r) => ({ ...r, allowed: e.target.value === 'allow' }))
+                      }
+                      className="field-select w-full"
+                    >
+                      <option value="deny">Restrict (Deny Access)</option>
+                      <option value="allow">Allow (Override Enabled)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="field-label">Audit Reason</label>
+                    <input
+                      type="text"
+                      value={restrictionForm.reason}
+                      onChange={(e) =>
+                        setRestrictionForm((r) => ({ ...r, reason: e.target.value }))
+                      }
+                      placeholder="Optional note for audit trail"
+                      className="field-input"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={actionLoading}
+                    className="btn btn-md btn-primary w-full"
+                  >
+                    Apply Override
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* Export Slide-Over */}
+        <InstituteExportSidebar
+          isOpen={exportOpen}
+          onClose={() => setExportOpen(false)}
+          institute={selectedInstitute}
+          csrfToken={csrfToken}
+          onNotify={onNotify}
+        />
+
+        {/* Activate Plan Modal */}
+        <Modal
+          isOpen={planModalOpen}
+          onClose={() => setPlanModalOpen(false)}
+          title="Activate Plan"
+          description={`Assign and activate a subscription plan for ${selectedInstitute.name}.`}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setPlanModalOpen(false)}
+                className="btn btn-md btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={handleActivatePlan}
+                className="btn btn-md btn-primary"
+              >
+                {actionLoading ? 'Activating...' : 'Activate Plan'}
+              </button>
+            </>
+          }
+        >
+          <form onSubmit={handleActivatePlan} className="space-y-4">
+            <div>
+              <label className="field-label">Subscription Plan</label>
+              <select
+                value={planForm.planId}
+                onChange={(e) => setPlanForm((p) => ({ ...p, planId: e.target.value }))}
+                className="field-select w-full"
+              >
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="field-label">Billing Cycle</label>
+                <select
+                  value={planForm.billingCycle}
+                  onChange={(e) =>
+                    setPlanForm((p) => ({
+                      ...p,
+                      billingCycle: e.target.value,
+                      durationDays: e.target.value === 'yearly' ? 365 : 30,
+                    }))
+                  }
+                  className="field-select w-full"
+                >
+                  <option value="monthly">Monthly</option>
+                  <option value="quarterly">Quarterly</option>
+                  <option value="yearly">Yearly</option>
+                </select>
+              </div>
+              <div>
+                <label className="field-label">Duration (Days)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={planForm.durationDays}
+                  onChange={(e) => setPlanForm((p) => ({ ...p, durationDays: e.target.value }))}
+                  className="field-input font-mono tabular-nums"
+                />
+              </div>
+            </div>
+          </form>
+        </Modal>
+
+        {/* Grant Trial Modal */}
+        <Modal
+          isOpen={trialModalOpen}
+          onClose={() => setTrialModalOpen(false)}
+          title="Grant Trial Access"
+          description={`Start or extend an evaluation trial for ${selectedInstitute.name}.`}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setTrialModalOpen(false)}
+                className="btn btn-md btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={handleGrantTrial}
+                className="btn btn-md btn-primary"
+              >
+                {actionLoading ? 'Granting...' : 'Grant Trial'}
+              </button>
+            </>
+          }
+        >
+          <form onSubmit={handleGrantTrial} className="space-y-4">
+            <div>
+              <label className="field-label">Trial Plan Tier</label>
+              <select
+                value={trialForm.planId}
+                onChange={(e) => setTrialForm((t) => ({ ...t, planId: e.target.value }))}
+                className="field-select w-full"
+              >
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="field-label">Trial Length (Days)</label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={trialForm.durationDays}
+                onChange={(e) => setTrialForm((t) => ({ ...t, durationDays: e.target.value }))}
+                className="field-input font-mono tabular-nums"
+              />
+            </div>
+          </form>
+        </Modal>
+
+        {/* Confirm Dialog */}
+        <ConfirmDialog
+          isOpen={Boolean(confirmAction)}
+          onClose={() => setConfirmAction(null)}
+          onConfirm={executeConfirmedAction}
+          title={confirmAction?.title}
+          message={confirmAction?.message}
+          confirmLabel={confirmAction?.confirmLabel}
+          variant={confirmAction?.variant}
+          loading={actionLoading}
+        />
+      </div>
+    );
+  }
+
+  // ==================== DIRECTORY LIST VIEW ====================
   const columns = [
     {
       key: 'name',
       label: 'Institute',
       sortable: true,
-      sortValue: (inst) => inst.name || inst.id || '',
-      render: (inst) => (
+      render: (row) => (
         <EntityCell
-          title={inst.name || 'Unnamed institute'}
-          subtitle={
-            [inst.email, inst.phone].filter(Boolean).join(' · ') || 'No contact on file'
-          }
-          id={inst.id || inst._id}
+          name={row.name || 'Unnamed Institute'}
+          subtitle={row.email || row.phone}
+          id={row.id}
+          onClick={() => setSelectedId(row.id)}
         />
       ),
-    },
-    {
-      key: 'accountStatus',
-      label: 'Account',
-      sortable: true,
-      sortValue: (inst) => inst.accountStatus || 'active',
-      render: renderAccountBadge,
     },
     {
       key: 'planTier',
       label: 'Plan',
       sortable: true,
-      sortValue: (inst) =>
-        planNameById.get(String(inst.planTier || '').toLowerCase()) || inst.planTier || '',
-      render: (inst) => {
-        const tier = inst.planTier || '';
-        if (!tier) return <span className="text-zinc-500">No plan</span>;
-        const planName = planNameById.get(String(tier).toLowerCase());
-        return <EntityCell title={planName || tier} id={planName ? tier : null} titleMono={!planName} />;
-      },
+      sortValue: (row) => resolvePlanLabel(row),
+      render: (row) => (
+        <div>
+          <p className="text-sm font-medium text-ink">{resolvePlanLabel(row)}</p>
+          {row.subscriptionStatus && (
+            <p className="text-xs text-ink-muted capitalize">{row.subscriptionStatus}</p>
+          )}
+        </div>
+      ),
     },
     {
-      key: 'subscriptionStatus',
-      label: 'Subscription',
+      key: 'status',
+      label: 'Status',
       sortable: true,
-      sortValue: (inst) => inst.licenseStatus || inst.subscriptionStatus || 'unsubscribed',
-      render: renderSubStatusBadge,
+      render: (row) => <StatusBadge status={row.status || 'active'} />,
     },
     {
-      key: 'effectiveAccess',
-      label: 'Access',
+      key: 'expiresAt',
+      label: 'Expires / Trial End',
       sortable: true,
-      sortValue: (inst) => getEffectiveAccess(inst).label,
-      render: (inst) => {
-        const access = getEffectiveAccess(inst);
-        return <StatusBadge tone={access.tone}>{access.label}</StatusBadge>;
-      },
-    },
-    {
-      key: 'studentsCount',
-      label: 'Usage',
-      align: 'right',
-      render: (inst) => (
-        <span className="text-[11px] text-zinc-400 tabular-nums">
-          {inst.studentsCount ?? 0} students · {inst.batchesCount ?? 0} batches
+      sortValue: (row) => row.expiresAt || row.endAt || row.subscriptionEndDate || row.trialEndsAt || '',
+      render: (row) => (
+        <span className="font-mono text-xs tabular-nums text-ink-secondary">
+          {formatDate(row.expiresAt || row.endAt || row.subscriptionEndDate || row.trialEndsAt) || '—'}
         </span>
       ),
     },
     {
-      key: 'createdAt',
-      label: 'Activity',
-      sortable: true,
-      sortValue: (inst) => inst.createdAt || '',
-      render: (inst) => (
-        <div className="text-[11px] text-zinc-400">
-          <div>Joined {formatDate(inst.createdAt)}</div>
-          <div className="text-[10px] text-zinc-500">
-            Active {formatDate(inst.lastSyncedAt || inst.updatedAt)}
-          </div>
-        </div>
-      ),
-    },
-    {
       key: 'actions',
-      label: 'Actions',
+      label: '',
       align: 'right',
-      render: (inst) => (
-        <div className="flex items-center justify-end gap-1.5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openModal(inst, 'details');
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-[11px]"
-          >
-            <Sliders size={11} />
-            <span>Details</span>
-          </button>
-          {canActivatePlan && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openModal(inst, 'activate');
-              }}
-              className="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-700/40 text-[11px] font-medium"
-            >
-              Assign plan
-            </button>
-          )}
-          {canGrantTrial && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openModal(inst, 'trial');
-              }}
-              className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/60 text-[11px]"
-            >
-              Trial
-            </button>
-          )}
-        </div>
+      render: (row) => (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedId(row.id);
+          }}
+          className="btn btn-sm btn-secondary"
+        >
+          Manage
+        </button>
       ),
     },
   ];
 
-  const isInlineDetails = modalType === 'details' && Boolean(selectedInstitute);
-
   return (
-    <div className="space-y-5 max-w-7xl">
-      {!isInlineDetails && (
-        <>
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-            <div>
-              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Institutes</h1>
-              <p className="text-xs text-zinc-400 mt-1">
-                Accounts, lifecycle states, subscriptions, and feature access.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              {onRefresh && (
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  disabled={loading}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-50"
-                >
-                  <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-                  <span>Refresh</span>
-                </button>
-              )}
-              {canManageInstitutes && (
-                <button
-                  type="button"
-                  onClick={() => openModal(null, 'create')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white"
-                >
-                  <Plus size={14} />
-                  <span>Create institute</span>
-                </button>
-              )}
-            </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Institutes"
+        description="Directory of academic institutes, subscription entitlements, rosters, and access controls."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={fetchInstitutes}
+              disabled={loading}
+              className="btn btn-md btn-secondary"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="btn btn-md btn-primary"
+              >
+                <Plus className="w-4 h-4" />
+                Add Institute
+              </button>
+            )}
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <MetricCard label="Total" value={formatNumber(stats.total)} icon={Building2} loading={loading} />
+        <MetricCard label="Active" value={formatNumber(stats.active)} tone="ok" loading={loading} />
+        <MetricCard label="On Trial" value={formatNumber(stats.trial)} tone="brand" loading={loading} />
+        <MetricCard
+          label="Suspended"
+          value={formatNumber(stats.suspended)}
+          tone={stats.suspended > 0 ? 'danger' : 'default'}
+          loading={loading}
+        />
+      </div>
+
+      <DataTable
+        columns={columns}
+        data={filteredInstitutes}
+        loading={loading}
+        searchPlaceholder="Search institutes by name, ID, email, phone..."
+        searchKeys={['name', 'id', 'email', 'phone', 'planName', 'planId']}
+        onRowClick={(row) => setSelectedId(row.id)}
+        emptyTitle="No institutes found"
+        emptyDescription="No institutes match the active status filter or search term."
+        toolbarLeft={
+          <div className="segmented-track overflow-x-auto max-w-full">
+            {STATUS_FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setStatusFilter(f.id)}
+                className={`segmented-item ${
+                  statusFilter === f.id ? 'segmented-item-active' : 'segmented-item-idle'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
-
-          {error && (
-            <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">{error}</div>
-          )}
-          {successMsg && (
-            <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">{successMsg}</div>
-          )}
-
-          <DataTable
-            rows={filtered}
-            columns={columns}
-            rowKey={(r) => r.id || r._id}
-            searchPlaceholder="Search by institute name, email, phone, or ID..."
-            searchFields={['name', 'email', 'phone', 'id', '_id', 'instituteId']}
-            filters={[
-              {
-                id: 'accountStatus',
-                label: 'Account status',
-                value: accountFilter,
-                onChange: setAccountFilter,
-                options: [
-                  { value: 'all', label: 'All account states' },
-                  { value: 'active', label: 'Active' },
-                  { value: 'suspended', label: 'Suspended' },
-                  { value: 'archived', label: 'Archived' },
-                ],
-              },
-              {
-                id: 'subStatus',
-                label: 'Subscription status',
-                value: statusFilter,
-                onChange: setStatusFilter,
-                options: [
-                  { value: 'all', label: 'All subscription states' },
-                  { value: 'active', label: 'Active' },
-                  { value: 'trial', label: 'Trial' },
-                  { value: 'expired', label: 'Expired' },
-                  { value: 'revoked', label: 'Revoked' },
-                  { value: 'unsubscribed', label: 'Unsubscribed' },
-                ],
-              },
-            ]}
-            loading={loading}
-            emptyMessage="No institutes match the selected filters."
-            pageSize={15}
-            onRowClick={(inst) => openModal(inst, 'details')}
-          />
-        </>
-      )}
+        }
+      />
 
       {/* Create Institute Modal */}
       <Modal
-        isOpen={modalType === 'create'}
-        onClose={closeModal}
-        title="Create institute"
-        description="Add a new institute record."
-      >
-        <form onSubmit={handleFormSubmit} className="space-y-3 text-xs">
-          {modalError && (
-            <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">{modalError}</div>
-          )}
-          <div>
-            <label className="block font-medium text-zinc-300 mb-1">Institute ID (Unique) *</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. inst_alpha_01"
-              value={createId}
-              onChange={(e) => setCreateId(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-200"
-            />
-          </div>
-          <div>
-            <label className="block font-medium text-zinc-300 mb-1">Institute Name *</label>
-            <input
-              type="text"
-              required
-              placeholder="Alpha Coaching Academy"
-              value={profileName}
-              onChange={(e) => setProfileName(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
-            />
-          </div>
-          <div>
-            <label className="block font-medium text-zinc-300 mb-1">Email *</label>
-            <input
-              type="email"
-              required
-              placeholder="admin@alphaacademy.com"
-              value={profileEmail}
-              onChange={(e) => setProfileEmail(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
-            />
-          </div>
-          <div>
-            <label className="block font-medium text-zinc-300 mb-1">Phone</label>
-            <input
-              type="text"
-              placeholder="+91 9876543210"
-              value={profilePhone}
-              onChange={(e) => setProfilePhone(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-zinc-800">
-            <button type="button" onClick={closeModal} className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400">
+        isOpen={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Add New Institute"
+        description="Provision an institute record in RyuBreed Academia."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="btn btn-md btn-secondary"
+            >
               Cancel
             </button>
             <button
-              type="submit"
-              disabled={submitting}
-              className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
+              type="button"
+              disabled={actionLoading}
+              onClick={handleCreateInstitute}
+              className="btn btn-md btn-primary"
             >
-              {submitting ? 'Creating...' : 'Create Institute'}
+              {actionLoading ? 'Creating...' : 'Create Institute'}
             </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Assign Plan / Grant Trial / Revoke Subscription Modal */}
-      <Modal
-        isOpen={modalType === 'activate' || modalType === 'trial' || modalType === 'revoke'}
-        onClose={closeModal}
-        title={
-          modalType === 'activate'
-            ? 'Assign plan'
-            : modalType === 'trial'
-              ? 'Grant trial'
-              : 'Revoke subscription'
+          </>
         }
-        description={`${selectedInstitute?.name || 'Institute'} (${selectedInstitute?.id || ''})`}
       >
-        <form onSubmit={handleFormSubmit} className="space-y-3 text-xs">
-          {modalError && (
-            <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">{modalError}</div>
-          )}
-          {modalType === 'activate' && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-medium text-zinc-300 mb-1">Plan *</label>
-                <select
-                  value={planTier}
-                  onChange={(e) => setPlanTier(e.target.value)}
-                  required
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-200"
-                >
-                  {activePlans.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.currencySymbol || '₹'}{p.price})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-zinc-300 mb-1">Duration (Months) *</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="60"
-                  required
-                  value={durationMonths}
-                  onChange={(e) => setDurationMonths(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
-                />
-              </div>
-            </div>
-          )}
-          {modalType === 'trial' && (
+        <form onSubmit={handleCreateInstitute} className="space-y-4">
+          <div>
+            <label className="field-label">Institute Name *</label>
+            <input
+              type="text"
+              required
+              value={createForm.name}
+              onChange={(e) => setCreateForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="Apex Academy"
+              className="field-input"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-zinc-300 mb-1">Trial Days *</label>
+              <label className="field-label">Administrator Email</label>
               <input
-                type="number"
-                min="1"
-                max="90"
-                required
-                value={trialDays}
-                onChange={(e) => setTrialDays(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
+                type="email"
+                value={createForm.email}
+                onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
+                placeholder="contact@academy.edu"
+                className="field-input"
               />
             </div>
-          )}
+            <div>
+              <label className="field-label">Phone Number</label>
+              <input
+                type="text"
+                value={createForm.phone}
+                onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
+                placeholder="+91 98765 43210"
+                className="field-input"
+              />
+            </div>
+          </div>
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Reason</label>
+            <label className="field-label">Owner / Principal Name</label>
             <input
               type="text"
-              placeholder="Reason for this operation..."
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
+              value={createForm.ownerName}
+              onChange={(e) => setCreateForm((f) => ({ ...f, ownerName: e.target.value }))}
+              placeholder="Full name"
+              className="field-input"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-zinc-800">
-            <button type="button" onClick={closeModal} className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400">
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className={`px-4 py-1.5 rounded-lg text-white font-medium disabled:opacity-50 ${
-                modalType === 'revoke' ? 'bg-red-600 hover:bg-red-500' : 'bg-indigo-600 hover:bg-indigo-500'
-              }`}
-            >
-              {submitting ? 'Processing...' : 'Confirm'}
-            </button>
+          <div>
+            <label className="field-label">Address</label>
+            <input
+              type="text"
+              value={createForm.address}
+              onChange={(e) => setCreateForm((f) => ({ ...f, address: e.target.value }))}
+              placeholder="City, State"
+              className="field-input"
+            />
           </div>
         </form>
       </Modal>
-
-      {/* Inline Full-Page Institute Details View */}
-      {isInlineDetails && (
-        <div className="space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-            <div className="flex items-start gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={closeModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
-              >
-                <ArrowLeft size={14} />
-                Back
-              </button>
-              <div className="min-w-0">
-                <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
-                  {selectedInstitute.name || 'Institute'} — Details
-                </h1>
-                <p className="text-xs text-zinc-400 mt-0.5 break-words">
-                  ID: {selectedInstitute.id || selectedInstitute._id} · Account:{' '}
-                  {(selectedInstitute.accountStatus || 'active').toUpperCase()} · Plan:{' '}
-                  {selectedInstitute.planTier || 'None'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setExportSidebarOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
-              >
-                <Download size={14} />
-                Export Data
-              </button>
-            </div>
-          </div>
-
-          {error && (
-            <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">{error}</div>
-          )}
-          {successMsg && (
-            <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">{successMsg}</div>
-          )}
-
-          {(() => {
-          const instId = selectedInstitute.id || selectedInstitute._id;
-          const accStatus = (selectedInstitute.accountStatus || 'active').toLowerCase();
-          const matchedPlan = plans.find(
-            (p) => p.id?.toLowerCase() === (selectedInstitute.planTier || '').toLowerCase()
-          );
-          const restrictions = selectedInstitute.restrictedFeatures || {};
-          const instSubscriptions = subscriptions.filter((s) => (s.instituteId || s.userId) === instId);
-          const currentSubscription =
-            instSubscriptions.find((s) => ['active', 'trial'].includes((s.status || '').toLowerCase())) ||
-            instSubscriptions[0] ||
-            null;
-          const instPayments = payments.filter((p) => p.instituteId === instId);
-          const latestPayment = instPayments[0] || null;
-          const instTrials = trials.filter((t) => t.instituteId === instId);
-          const latestTrial = instTrials[0] || null;
-          const licenseStatus = (
-            selectedInstitute.licenseStatus ||
-            selectedInstitute.subscriptionStatus ||
-            currentSubscription?.status ||
-            'unsubscribed'
-          ).toLowerCase();
-          const licenseValidUntil =
-            selectedInstitute.validUntil ||
-            selectedInstitute.trialEndsAt ||
-            currentSubscription?.endAt ||
-            latestTrial?.trialEndsAt ||
-            latestTrial?.endAt;
-          const licenseKey =
-            selectedInstitute.licenseKey || currentSubscription?.licenseKey || latestTrial?.licenseKey || null;
-          const effectiveAccess = getEffectiveAccess({
-            ...selectedInstitute,
-            licenseStatus,
-            validUntil: licenseValidUntil,
-          });
-          const planAccessibleCount = matchedPlan
-            ? features.filter((f) => getPlanMode(f, matchedPlan) !== 'locked').length
-            : 0;
-          const restrictionCount = features.filter(
-            (f) => getRestrictionState(restrictions[f.feature_id]).isRestricted
-          ).length;
-          const effectiveAccessibleCount = features.filter(
-            (f) =>
-              f.enabled !== false &&
-              !getRestrictionState(restrictions[f.feature_id]).isRestricted &&
-              getPlanMode(f, matchedPlan) !== 'locked'
-          ).length;
-          const planQuotas = matchedPlan?.quotas || {};
-          const trialStatus = latestTrial?.status || (licenseStatus === 'trial' ? 'trial' : null);
-          const trialStart = latestTrial?.trialStartedAt || latestTrial?.startedAt;
-          const trialEnd = latestTrial?.trialEndsAt || latestTrial?.endAt || selectedInstitute.trialEndsAt;
-
-          return (
-            <div className="space-y-4">
-              {modalError && (
-                <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
-                  {modalError}
-                </div>
-              )}
-
-              {/* Redesigned Popup Navigation Tabs */}
-              <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-lg bg-zinc-950 border border-zinc-800">
-                {[
-                  { id: 'overview', label: 'Overview & Profile' },
-                  { id: 'students', label: 'Students & Batches' },
-                  { id: 'data', label: 'Academic Data' },
-                  { id: 'features', label: `Feature Access (${effectiveAccessibleCount}/${features.length})` },
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setDetailsTab(tab.id)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      detailsTab === tab.id
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              {detailsTab === 'overview' && (
-                <div className="space-y-5">
-                  {/* Plan, Billing & Access Snapshot */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    <div className="min-w-0 overflow-hidden p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                      <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Plan</div>
-                      <div className="text-zinc-200 font-medium truncate">
-                        {matchedPlan?.name || selectedInstitute.planTier || 'No plan assigned'}
-                      </div>
-                      <div className="font-mono text-[11px] text-zinc-400 break-words">
-                        {selectedInstitute.planTier || '—'}
-                        {matchedPlan
-                          ? ` • ${matchedPlan.currencySymbol || '₹'}${matchedPlan.price ?? 0}/${matchedPlan.durationDays || 30}d`
-                          : ''}
-                      </div>
-                      {matchedPlan && (
-                        <div className="text-[10px] text-zinc-500">
-                          {formatQuota(planQuotas.maxStudents)} students • {formatQuota(planQuotas.maxBatches)} batches •{' '}
-                          {formatQuota(planQuotas.maxStaff)} staff
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="min-w-0 overflow-hidden p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                      <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Subscription</div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <StatusBadge status={licenseStatus}>{licenseStatus}</StatusBadge>
-                        {selectedInstitute.isLifetime && <StatusBadge tone="success">Lifetime</StatusBadge>}
-                      </div>
-                      <div
-                        className="font-mono text-[11px] text-zinc-400 break-all leading-snug"
-                        title={
-                          currentSubscription
-                            ? currentSubscription.id || currentSubscription._id
-                            : 'No subscription record'
-                        }
-                      >
-                        {currentSubscription
-                          ? (currentSubscription.id || currentSubscription._id)
-                          : 'No subscription record'}
-                      </div>
-                      {currentSubscription && (
-                        <div className="text-[10px] text-zinc-500">
-                          {formatDate(currentSubscription.startAt || currentSubscription.activatedAt)} →{' '}
-                          {formatDate(currentSubscription.endAt || currentSubscription.validUntil)}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="min-w-0 overflow-hidden p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                      <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Effective Access</div>
-                      <StatusBadge tone={effectiveAccess.tone}>{effectiveAccess.label}</StatusBadge>
-                      <div className="text-[10px] text-zinc-500 break-words">
-                        Account: {(selectedInstitute.accountStatus || 'active').toLowerCase()} • License: {licenseStatus}
-                      </div>
-                    </div>
-
-                    <div className="min-w-0 overflow-hidden p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Payment</div>
-                  <div className="text-zinc-200 font-medium">
-                    {latestPayment
-                      ? `${latestPayment.currencySymbol || '₹'}${latestPayment.amount ?? 0} ${latestPayment.currency || 'INR'}`
-                      : 'No payment records'}
-                  </div>
-                  {latestPayment && (
-                    <>
-                      <StatusBadge status={latestPayment.status}>{latestPayment.status || 'unknown'}</StatusBadge>
-                      <div className="text-[10px] text-zinc-500">
-                        {instPayments.length} record(s) • {formatDate(latestPayment.createdAt)}
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">Trial</div>
-                  <div>
-                    {trialStatus ? (
-                      <StatusBadge status={trialStatus}>{trialStatus}</StatusBadge>
-                    ) : (
-                      <span className="text-[11px] text-zinc-400">No trial on record</span>
-                    )}
-                  </div>
-                  {(trialStart || trialEnd) && (
-                    <div className="text-[10px] text-zinc-500">
-                      {formatDate(trialStart)} → {formatDate(trialEnd)}
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-mono">License</div>
-                  <StatusBadge status={licenseStatus}>{licenseStatus}</StatusBadge>
-                  <div className="font-mono text-[10px] text-zinc-400 break-all">
-                    {licenseKey || 'No license key issued'}
-                  </div>
-                  <div className="text-[10px] text-zinc-500">
-                    {selectedInstitute.isLifetime
-                      ? 'Lifetime license'
-                      : `Valid until ${formatDate(licenseValidUntil)}`}
-                  </div>
-                </div>
-              </div>
-
-              {/* Profile & Operational Settings */}
-              <form onSubmit={handleSaveProfile} className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-semibold text-zinc-200">Profile</div>
-                  {renderAccountBadge(selectedInstitute)}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Institute Name *</label>
-                    <input
-                      type="text"
-                      disabled={!canManageInstitutes}
-                      required
-                      value={profileName}
-                      onChange={(e) => setProfileName(e.target.value)}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1 text-xs text-zinc-200 disabled:opacity-60"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Email *</label>
-                    <input
-                      type="email"
-                      disabled={!canManageInstitutes}
-                      required
-                      value={profileEmail}
-                      onChange={(e) => setProfileEmail(e.target.value)}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1 text-xs text-zinc-200 disabled:opacity-60"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Phone</label>
-                    <input
-                      type="text"
-                      disabled={!canManageInstitutes}
-                      value={profilePhone}
-                      onChange={(e) => setProfilePhone(e.target.value)}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1 text-xs text-zinc-200 disabled:opacity-60"
-                    />
-                  </div>
-                </div>
-                {canManageInstitutes && (
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium disabled:opacity-50"
-                    >
-                      Save
-                    </button>
-                  </div>
-                )}
-              </form>
-
-              {/* Lifecycle Controls (Super Admin Only) */}
-              {canSuperManage && (
-                <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950/60 space-y-3">
-                  <div className="text-xs font-semibold text-zinc-200">Account lifecycle</div>
-                  <div className="flex flex-wrap gap-2">
-                    {accStatus === 'active' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLifecycleMode('suspend');
-                            setLifecycleReason('');
-                          }}
-                          className="px-3 py-1 rounded border border-amber-800/60 bg-amber-950/30 text-amber-300 hover:bg-amber-950/60 text-xs"
-                        >
-                          Suspend
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLifecycleMode('archive');
-                            setLifecycleReason('');
-                          }}
-                          className="px-3 py-1 rounded border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 text-xs"
-                        >
-                          Archive
-                        </button>
-                      </>
-                    )}
-                    {accStatus === 'suspended' && (
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => handleLifecycleAction('reactivate', instId)}
-                        className="px-3 py-1 rounded border border-emerald-800/60 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/60 text-xs"
-                      >
-                        Reactivate
-                      </button>
-                    )}
-                    {accStatus === 'archived' && (
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => handleLifecycleAction('restore', instId)}
-                        className="px-3 py-1 rounded border border-emerald-800/60 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/60 text-xs"
-                      >
-                        Restore account
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLifecycleMode('delete');
-                        setLifecycleReason('');
-                        setConfirmDeleteId('');
-                      }}
-                      className="px-3 py-1 rounded border border-red-900/60 bg-red-950/30 text-red-300 hover:bg-red-950/60 text-xs ml-auto"
-                    >
-                      Delete permanently
-                    </button>
-                  </div>
-
-                  {lifecycleMode && (
-                    <div className="p-3 rounded border border-zinc-800 bg-zinc-900 space-y-2.5">
-                      {lifecycleMode === 'delete' && (
-                        <div>
-                          <div className="text-red-300 font-medium mb-1">
-                            Type <code className="font-mono">{instId}</code> to confirm permanent deletion (blocked if financial/subscription records exist):
-                          </div>
-                          <input
-                            type="text"
-                            placeholder={instId}
-                            value={confirmDeleteId}
-                            onChange={(e) => setConfirmDeleteId(e.target.value)}
-                            className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 font-mono text-xs text-zinc-200"
-                          />
-                        </div>
-                      )}
-                      <div>
-                        <input
-                          type="text"
-                          placeholder={`Required reason to ${lifecycleMode}...`}
-                          value={lifecycleReason}
-                          onChange={(e) => setLifecycleReason(e.target.value)}
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 text-xs text-zinc-200"
-                        />
-                      </div>
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setLifecycleMode(null)}
-                          className="px-2.5 py-1 rounded border border-zinc-800 text-zinc-400 text-xs"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={() => handleLifecycleAction(lifecycleMode, instId)}
-                          className="px-3 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-medium disabled:opacity-50"
-                        >
-                          Confirm {lifecycleMode}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-                </div>
-              )}
-
-              {detailsTab === 'students' && (
-                <InstituteBatchesStudentsSection institute={selectedInstitute} />
-              )}
-
-              {detailsTab === 'data' && (
-                <InstituteDataSection institute={selectedInstitute} />
-              )}
-
-              {detailsTab === 'features' && (
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                  <div className="text-xs font-semibold text-zinc-200">
-                    Access entitlements
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <StatusBadge tone="info">
-                      Plan: {planAccessibleCount}/{features.length}
-                    </StatusBadge>
-                    <StatusBadge tone={restrictionCount > 0 ? 'danger' : 'neutral'}>
-                      Institute restrictions: {restrictionCount}
-                    </StatusBadge>
-                    <StatusBadge
-                      tone={
-                        effectiveAccessibleCount === features.length
-                          ? 'success'
-                          : effectiveAccessibleCount > 0
-                            ? 'warning'
-                            : 'danger'
-                      }
-                    >
-                      Effective: {effectiveAccessibleCount}/{features.length}
-                    </StatusBadge>
-                  </div>
-                </div>
-                <p className="text-[11px] text-zinc-400 mb-2">
-                  Effective access combines plan entitlements with institute restrictions.
-                </p>
-
-                {canSuperManage && bulkSelectedIds.length > 0 && (
-                  <div className="p-2.5 mb-2 rounded-lg border border-zinc-800 bg-zinc-900 space-y-2">
-                    <div className="text-[11px] font-medium text-zinc-200">
-                      Bulk action ({bulkSelectedIds.length} selected)
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        placeholder="Reason (required for bulk restrict)..."
-                        value={bulkReason}
-                        onChange={(e) => setBulkReason(e.target.value)}
-                        className="flex-1 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs text-zinc-200"
-                      />
-                      <input
-                        type="date"
-                        title="Optional expiry date"
-                        value={bulkExpiresAt}
-                        onChange={(e) => setBulkExpiresAt(e.target.value)}
-                        className="bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs text-zinc-200"
-                      />
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => handleBulkRestrictions(true)}
-                        className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-xs"
-                      >
-                        Restrict selected
-                      </button>
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => handleBulkRestrictions(false)}
-                        className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-xs"
-                      >
-                        Restore selected
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="rounded-lg border border-zinc-800 overflow-hidden">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
-                        {canSuperManage && <th className="py-2 px-2 w-7"></th>}
-                        <th className="py-2 px-3 font-medium">Screen / Feature</th>
-                        <th className="py-2 px-3 font-medium">Type</th>
-                        <th className="py-2 px-3 font-medium">Plan Access</th>
-                        <th className="py-2 px-3 font-medium">Global</th>
-                        <th className="py-2 px-3 font-medium">Institute Restriction</th>
-                        <th className="py-2 px-3 font-medium">Effective</th>
-                        {canSuperManage && (
-                          <th className="py-2 px-3 font-medium text-right">Action</th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-800/70">
-                      {features.map((f) => {
-                        const planMode = getPlanMode(f, matchedPlan);
-                        const rawRest = restrictions[f.feature_id];
-                        const { expiresAt: expStr, isRestricted, reason: restReason } =
-                          getRestrictionState(rawRest);
-                        const effectiveMode = f.enabled === false || isRestricted ? 'locked' : planMode;
-                        const isChecked = bulkSelectedIds.includes(f.feature_id);
-
-                        return (
-                          <React.Fragment key={f.feature_id}>
-                            <tr className="hover:bg-zinc-900/50">
-                              {canSuperManage && (
-                                <td className="py-2 px-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={isChecked}
-                                    onChange={(e) =>
-                                      setBulkSelectedIds((prev) =>
-                                        e.target.checked
-                                          ? [...prev, f.feature_id]
-                                          : prev.filter((x) => x !== f.feature_id)
-                                      )
-                                    }
-                                  />
-                                </td>
-                              )}
-                              <td className="py-2 px-3">
-                                <div className="text-zinc-200 font-medium">{f.feature_name}</div>
-                                <div className="font-mono text-[10px] text-zinc-500">{f.feature_id}</div>
-                              </td>
-                              <td className="py-2 px-3">
-                                <span className="font-mono text-[10px] text-zinc-500">
-                                  {f.feature_type === 'screen' ? 'screen' : 'feature'}
-                                </span>
-                              </td>
-                              <td className="py-2 px-3 font-mono text-[11px] text-zinc-300">
-                                {matchedPlan ? planMode.replace(/_/g, ' ') : 'no plan'}
-                              </td>
-                              <td className="py-2 px-3">
-                                <StatusBadge status={f.enabled !== false ? 'enabled' : 'disabled'}>
-                                  {f.enabled !== false ? 'Enabled' : 'Disabled'}
-                                </StatusBadge>
-                              </td>
-                              <td className="py-2 px-3">
-                                {isRestricted ? (
-                                  <div>
-                                    <StatusBadge tone="danger">Restricted</StatusBadge>
-                                    <div className="text-[10px] text-zinc-400">{restReason}</div>
-                                    {(rawRest?.createdBy || expStr) && (
-                                      <div className="text-[10px] font-mono text-zinc-500">
-                                        {rawRest?.createdBy ? `by ${rawRest.createdBy}` : ''}
-                                        {expStr ? ` • exp ${formatDate(expStr)}` : ''}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-zinc-500 text-[11px]">None</span>
-                                )}
-                              </td>
-                              <td className="py-2 px-3">
-                                <StatusBadge status={effectiveMode}>
-                                  {effectiveMode.replace(/_/g, ' ')}
-                                </StatusBadge>
-                              </td>
-                              {canSuperManage && (
-                                <td className="py-2 px-3 text-right">
-                                  {isRestricted ? (
-                                    <button
-                                      type="button"
-                                      disabled={submitting}
-                                      onClick={() => handleSaveRestriction(f.feature_id, false)}
-                                      className="px-2 py-1 rounded border border-emerald-800/60 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/60 text-[11px]"
-                                    >
-                                      Restore
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      disabled={submitting}
-                                      onClick={() => {
-                                        setRestrictTargetId(f.feature_id);
-                                        setRestrictReason('');
-                                        setRestrictExpiresAt('');
-                                        setModalError(null);
-                                      }}
-                                      className="px-2 py-1 rounded border border-red-900/60 bg-red-950/30 text-red-300 hover:bg-red-950/60 text-[11px]"
-                                    >
-                                      Restrict
-                                    </button>
-                                  )}
-                                </td>
-                              )}
-                            </tr>
-                            {canSuperManage && restrictTargetId === f.feature_id && (
-                              <tr className="bg-zinc-950/80">
-                                <td colSpan={canSuperManage ? 8 : 6} className="p-3">
-                                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                                    <input
-                                      type="text"
-                                      placeholder="Enter required restriction reason..."
-                                      value={restrictReason}
-                                      onChange={(e) => setRestrictReason(e.target.value)}
-                                      className="flex-1 bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1 text-xs text-zinc-200"
-                                    />
-                                    <input
-                                      type="date"
-                                      title="Optional expiry date"
-                                      value={restrictExpiresAt}
-                                      onChange={(e) => setRestrictExpiresAt(e.target.value)}
-                                      className="bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-xs text-zinc-200"
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={submitting}
-                                      onClick={() =>
-                                        handleSaveRestriction(
-                                          f.feature_id,
-                                          true,
-                                          restrictReason,
-                                          restrictExpiresAt
-                                        )
-                                      }
-                                      className="px-3 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-medium disabled:opacity-50"
-                                    >
-                                      Confirm Restrict
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setRestrictTargetId(null)}
-                                      className="px-2.5 py-1 rounded border border-zinc-800 text-zinc-400 text-xs"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-              )}
-            </div>
-          );
-        })()}
-        </div>
-      )}
-
-      <InstituteExportSidebar
-        isOpen={exportSidebarOpen}
-        onClose={() => setExportSidebarOpen(false)}
-        institute={selectedInstitute}
-        csrfToken={csrfToken}
-      />
     </div>
   );
 }

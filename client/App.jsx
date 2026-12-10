@@ -1,647 +1,327 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import Navbar from './components/Navbar.jsx';
-import Sidebar from './components/Sidebar.jsx';
-import DashboardView from './views/DashboardView.jsx';
-import InstitutesView from './views/InstitutesView.jsx';
-import SubscriptionsView from './views/SubscriptionsView.jsx';
-import PlansView from './views/PlansView.jsx';
-import FeaturesView from './views/FeaturesView.jsx';
-import AppConfigView from './views/AppConfigView.jsx';
-import AnnouncementsView from './views/AnnouncementsView.jsx';
-import DataTransferView from './views/DataTransferView.jsx';
-import SupportView from './views/SupportView.jsx';
-import AuditView from './views/AuditView.jsx';
-import AdminsView from './views/AdminsView.jsx';
-import LoginView from './views/LoginView.jsx';
-import { PERMISSIONS, hasPermission } from './utils/rbac.js';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Sidebar, { ALL_NAV_ITEMS } from './components/Sidebar';
+import Navbar from './components/Navbar';
+import CommandPalette from './components/CommandPalette';
+import ToastContainer from './components/ToastContainer';
+import useTheme from './hooks/useTheme';
+import { getDefaultTab, hasPermission } from './utils/rbac';
+
+import LoginView from './views/LoginView';
+import DashboardView from './views/DashboardView';
+import InstitutesView from './views/InstitutesView';
+import SubscriptionsView from './views/SubscriptionsView';
+import PlansView from './views/PlansView';
+import FeaturesView from './views/FeaturesView';
+import AppConfigView from './views/AppConfigView';
+import AnnouncementsView from './views/AnnouncementsView';
+import DataTransferView from './views/DataTransferView';
+import SupportView from './views/SupportView';
+import AuditView from './views/AuditView';
+import AdminsView from './views/AdminsView';
+
+const TAB_PATH_MAP = {
+  dashboard: '/',
+  institutes: '/institutes',
+  subscriptions: '/subscriptions',
+  plans: '/plans',
+  features: '/features',
+  'app-config': '/app-config',
+  announcements: '/announcements',
+  'data-transfer': '/data-transfer',
+  support: '/support',
+  audit: '/audit',
+  admins: '/admins',
+};
+
+function resolveTabFromPath(pathname) {
+  const clean = String(pathname || '/')
+    .replace(/^\/(console|app)(\/|$)/, '/')
+    .replace(/\/+$/, '') || '/';
+  if (clean === '/' || clean === '/dashboard') return 'dashboard';
+  const segment = clean.slice(1).split('/')[0];
+  if (TAB_PATH_MAP[segment]) return segment;
+  return 'dashboard';
+}
 
 export default function App() {
-  const [session, setSession] = useState(null); // { authenticated, user, csrfToken, firebaseConfig }
-  const [checkingSession, setCheckingSession] = useState(true);
-  const getInitialTab = () => {
-    const p = window.location.pathname.replace(/^\//, '').toLowerCase();
-    if (['institutes', 'subscriptions', 'plans', 'features', 'app-config', 'announcements', 'data-transfer', 'support', 'audit', 'admins'].includes(p)) {
-      return p;
-    }
-    return 'dashboard';
-  };
+  const [theme, toggleTheme] = useTheme();
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [user, setUser] = useState(null);
+  const [csrfToken, setCsrfToken] = useState('');
+  const [firebaseConfig, setFirebaseConfig] = useState(null);
 
-  const [currentTab, setCurrentTabState] = useState(getInitialTab);
-
-  const setCurrentTab = (tab) => {
-    setCurrentTabState(tab);
-    const targetUrl = tab === 'dashboard' ? '/' : `/${tab}`;
-    if (window.location.pathname !== targetUrl) {
-      window.history.pushState({}, '', targetUrl);
-    }
-  };
-
-  useEffect(() => {
-    const handlePopState = () => {
-      const p = window.location.pathname.replace(/^\//, '').toLowerCase();
-      setCurrentTabState(['institutes', 'subscriptions', 'plans', 'features', 'app-config', 'announcements', 'data-transfer', 'support', 'audit', 'admins'].includes(p) ? p : 'dashboard');
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [workerHealthy, setWorkerHealthy] = useState(true);
-
-  // Tab data states
-  const [tabLoading, setTabLoading] = useState(false);
-  const [tabError, setTabError] = useState(null);
-  const [successMsg, setSuccessMsg] = useState(null);
-
-  const [dashboardData, setDashboardData] = useState(null);
-  const [monitoringData, setMonitoringData] = useState(null);
-  const [operationalJobs, setOperationalJobs] = useState([]);
-  const [institutes, setInstitutes] = useState([]);
-  const [subscriptions, setSubscriptions] = useState([]);
-  const [payments, setPayments] = useState([]);
-  const [trials, setTrials] = useState([]);
-  const [plans, setPlans] = useState([]);
-  const [features, setFeatures] = useState([]);
-  const [appConfig, setAppConfig] = useState({});
-  const [announcements, setAnnouncements] = useState([]);
-  const [dataTransferMeta, setDataTransferMeta] = useState(null);
-  const [alwaysAccessibleRoutes, setAlwaysAccessibleRoutes] = useState(['/profile', '/subscription']);
-  const [auditLogs, setAuditLogs] = useState([]);
-  const [admins, setAdmins] = useState([]);
-
-  // Clear messages after 5 seconds
-  useEffect(() => {
-    if (successMsg || tabError) {
-      const timer = setTimeout(() => {
-        setSuccessMsg(null);
-        setTabError(null);
-      }, 5000);
-      return () => clearTimeout(timer);
-    }
-  }, [successMsg, tabError]);
-
-  // Fetch initial session
-  const checkSession = useCallback(async () => {
+  const [activeTab, setActiveTab] = useState(() => resolveTabFromPath(window.location.pathname));
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
-      const res = await fetch('/api/session', {
-        headers: { Accept: 'application/json' },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSession(data);
+      return localStorage.getItem('ryubreed-sidebar-collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [workerStatus, setWorkerStatus] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const toastIdRef = useRef(0);
+
+  const notify = useCallback((message, type = 'info', title = '') => {
+    if (!message) return;
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev.slice(-3), { id, message: String(message), type, title }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, type === 'error' ? 6000 : 4000);
+  }, []);
+
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const loadSession = useCallback(async () => {
+    try {
+      const res = await fetch('/api/session', { credentials: 'same-origin' });
+      const data = await res.json();
+      setAuthenticated(Boolean(data.authenticated));
+      setUser(data.user || null);
+      setCsrfToken(data.csrfToken || '');
+      setFirebaseConfig(data.firebaseConfig || null);
+
+      if (data.authenticated && data.user) {
+        setActiveTab((prev) => {
+          const navItem = ALL_NAV_ITEMS.find((item) => item.id === prev);
+          if (navItem && hasPermission(data.user, navItem.permission)) {
+            return prev;
+          }
+          return getDefaultTab(data.user) || 'dashboard';
+        });
       }
     } catch {
-      // Offline or network error
+      setAuthenticated(false);
     } finally {
-      setCheckingSession(false);
+      setSessionLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    checkSession();
-  }, [checkSession]);
+    loadSession();
+  }, [loadSession]);
 
-  // Load data for active tab
-  const loadTabData = useCallback(async (tab = currentTab) => {
-    setTabLoading(true);
-    setTabError(null);
-    try {
-      if (tab === 'dashboard') {
-        const [res, monRes] = await Promise.all([
-          fetch('/api/', { headers: { Accept: 'application/json' } }),
-          fetch('/api/monitoring', { headers: { Accept: 'application/json' } }),
-        ]);
-        if (res.status === 401 || monRes.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (res.ok) {
-          const json = await res.json();
-          setDashboardData(json.data || {});
-          if (typeof json.data?.workerHealthy === 'boolean') {
-            setWorkerHealthy(json.data.workerHealthy);
-          }
-        }
-        if (monRes.ok) {
-          const monJson = await monRes.json();
-          setMonitoringData(monJson.monitoring || null);
-        }
-      } else if (tab === 'institutes') {
-        const [instRes, plansRes, featRes, subRes, payRes, trialRes] = await Promise.all([
-          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
-          fetch('/api/plans', { headers: { Accept: 'application/json' } }),
-          fetch('/api/features', { headers: { Accept: 'application/json' } }),
-          fetch('/api/subscriptions', { headers: { Accept: 'application/json' } }),
-          fetch('/api/payments', { headers: { Accept: 'application/json' } }),
-          fetch('/api/trials', { headers: { Accept: 'application/json' } }),
-        ]);
-        if (
-          instRes.status === 401 ||
-          plansRes.status === 401 ||
-          featRes.status === 401 ||
-          subRes.status === 401 ||
-          payRes.status === 401 ||
-          trialRes.status === 401
-        ) {
-          await checkSession();
-          return;
-        }
-        if (instRes.ok) {
-          const json = await instRes.json();
-          setInstitutes(json.institutes || []);
-        }
-        if (plansRes.ok) {
-          const pJson = await plansRes.json();
-          setPlans(pJson.plans || []);
-        }
-        if (featRes.ok) {
-          const fJson = await featRes.json();
-          setFeatures(fJson.features || []);
-          if (Array.isArray(fJson.alwaysAccessibleRoutes)) {
-            setAlwaysAccessibleRoutes(fJson.alwaysAccessibleRoutes);
-          }
-        }
-        if (subRes.ok) {
-          const subJson = await subRes.json();
-          setSubscriptions(subJson.subscriptions || []);
-        }
-        if (payRes.ok) {
-          const payJson = await payRes.json();
-          setPayments(payJson.payments || []);
-        }
-        if (trialRes.ok) {
-          const trialJson = await trialRes.json();
-          setTrials(trialJson.trials || []);
-        }
-      } else if (tab === 'subscriptions') {
-        const [subRes, plansRes, payRes, trialRes, instRes] = await Promise.all([
-          fetch('/api/subscriptions', { headers: { Accept: 'application/json' } }),
-          fetch('/api/plans', { headers: { Accept: 'application/json' } }),
-          fetch('/api/payments', { headers: { Accept: 'application/json' } }),
-          fetch('/api/trials', { headers: { Accept: 'application/json' } }),
-          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
-        ]);
-        if (subRes.status === 401 || plansRes.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (subRes.ok) {
-          const json = await subRes.json();
-          setSubscriptions(json.subscriptions || []);
-        }
-        if (plansRes.ok) {
-          const pJson = await plansRes.json();
-          setPlans(pJson.plans || []);
-        }
-        if (payRes.ok) {
-          const payJson = await payRes.json();
-          setPayments(payJson.payments || []);
-        }
-        if (trialRes.ok) {
-          const trJson = await trialRes.json();
-          setTrials(trJson.trials || []);
-        }
-        if (instRes.ok) {
-          const iJson = await instRes.json();
-          setInstitutes(iJson.institutes || []);
-        }
-      } else if (tab === 'plans') {
-        const res = await fetch('/api/plans', { headers: { Accept: 'application/json' } });
-        if (res.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (res.ok) {
-          const json = await res.json();
-          setPlans(json.plans || []);
-        }
-      } else if (tab === 'features') {
-        const res = await fetch('/api/features', { headers: { Accept: 'application/json' } });
-        if (res.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (res.status === 403) {
-          const errJson = await res.json().catch(() => ({}));
-          setTabError(errJson.error || 'Access denied.');
-          return;
-        }
-        if (res.ok) {
-          const json = await res.json();
-          setFeatures(json.features || []);
-          if (Array.isArray(json.alwaysAccessibleRoutes)) {
-            setAlwaysAccessibleRoutes(json.alwaysAccessibleRoutes);
-          }
-        }
-      } else if (tab === 'app-config') {
-        const res = await fetch('/api/app-config', { headers: { Accept: 'application/json' } });
-        if (res.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (res.ok) {
-          const json = await res.json();
-          setAppConfig(json.config || {});
-        }
-      } else if (tab === 'announcements') {
-        const [annRes, instRes, planRes] = await Promise.all([
-          fetch('/api/announcements', { headers: { Accept: 'application/json' } }),
-          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
-          fetch('/api/plans', { headers: { Accept: 'application/json' } }),
-        ]);
-        if (annRes.status === 401 || instRes.status === 401 || planRes.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (annRes.ok) {
-          const json = await annRes.json();
-          setAnnouncements(json.announcements || []);
-        }
-        if (instRes.ok) {
-          const iJson = await instRes.json();
-          setInstitutes(iJson.institutes || []);
-        }
-        if (planRes.ok) {
-          const pJson = await planRes.json();
-          setPlans(pJson.plans || []);
-        }
-      } else if (tab === 'data-transfer') {
-        const [metaRes, instRes] = await Promise.all([
-          fetch('/api/data-transfer', { headers: { Accept: 'application/json' } }),
-          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
-        ]);
-        if (metaRes.status === 401 || instRes.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (metaRes.ok) {
-          const metaJson = await metaRes.json();
-          setDataTransferMeta(metaJson);
-        }
-        if (instRes.ok) {
-          const instJson = await instRes.json();
-          setInstitutes(instJson.institutes || []);
-        }
-      } else if (tab === 'support') {
-        const [instRes, jobsRes] = await Promise.all([
-          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
-          fetch('/api/jobs', { headers: { Accept: 'application/json' } }),
-        ]);
-        if (instRes.status === 401 || jobsRes.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (instRes.ok) {
-          const instJson = await instRes.json();
-          setInstitutes(instJson.institutes || []);
-        }
-        if (jobsRes.ok) {
-          const jJson = await jobsRes.json();
-          setOperationalJobs(jJson.jobs || []);
-        }
-      } else if (tab === 'audit') {
-        const [res, instRes, adminsRes] = await Promise.all([
-          fetch('/api/audit', { headers: { Accept: 'application/json' } }),
-          fetch('/api/institutes', { headers: { Accept: 'application/json' } }),
-          fetch('/api/admins', { headers: { Accept: 'application/json' } }),
-        ]);
-        if (res.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (res.status === 403) {
-          const errJson = await res.json().catch(() => ({}));
-          setTabError(errJson.error || 'Access denied.');
-          return;
-        }
-        if (res.ok) {
-          const json = await res.json();
-          setAuditLogs(json.logs || []);
-        }
-        // Optional lookups: name resolution for institute/actor columns.
-        if (instRes.ok) {
-          const iJson = await instRes.json().catch(() => ({}));
-          if (Array.isArray(iJson.institutes)) setInstitutes(iJson.institutes);
-        }
-        if (adminsRes.ok) {
-          const aJson = await adminsRes.json().catch(() => ({}));
-          if (Array.isArray(aJson.admins)) setAdmins(aJson.admins);
-        }
-      } else if (tab === 'admins') {
-        const res = await fetch('/api/admins', { headers: { Accept: 'application/json' } });
-        if (res.status === 401) {
-          await checkSession();
-          return;
-        }
-        if (res.status === 403) {
-          const errJson = await res.json().catch(() => ({}));
-          setTabError(errJson.error || 'Super Admin privileges required.');
-          return;
-        }
-        if (res.ok) {
-          const json = await res.json();
-          setAdmins(json.admins || []);
-        }
-      }
-    } catch (e) {
-      setTabError('Failed to fetch data: ' + e.message);
-    } finally {
-      setTabLoading(false);
-    }
-  }, [currentTab, checkSession]);
-
+  // Global Cmd+K / Ctrl+K shortcut for command palette
   useEffect(() => {
-    if (session?.authenticated) {
-      loadTabData(currentTab);
-    }
-  }, [session?.authenticated, currentTab, loadTabData]);
+    if (!authenticated) return undefined;
+    const onKeyDown = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authenticated]);
 
-  // Handle Login via Firebase REST Auth -> /auth/login
-  const handleLogin = async ({ email, password }) => {
-    const apiKey = session?.firebaseConfig?.apiKey;
-    if (!apiKey) {
-      throw new Error('Firebase configuration not available. Please refresh.');
-    }
+  // Sync browser back/forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const next = resolveTabFromPath(window.location.pathname);
+      setActiveTab(next);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
-    // Authenticate with Firebase REST API
-    const authUrl = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${apiKey}`;
-    const fbRes = await fetch(authUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email,
-        password,
-        returnSecureToken: true,
-      }),
+  // Poll lightweight worker connectivity once authenticated
+  useEffect(() => {
+    if (!authenticated || !hasPermission(user, 'dashboard.view')) return undefined;
+    let active = true;
+    fetch('/api/monitoring', { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const mon = data.monitoring || data;
+        const w = mon.workerHealth || mon.worker;
+        if (w) setWorkerStatus(w);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [authenticated, user]);
+
+  const handleSelectTab = useCallback(
+    (tabId) => {
+      const navItem = ALL_NAV_ITEMS.find((item) => item.id === tabId);
+      if (navItem && user && !hasPermission(user, navItem.permission)) {
+        notify('You do not have permission to access this section.', 'warning');
+        return;
+      }
+      setActiveTab(tabId);
+      const basePrefix = window.location.pathname.startsWith('/console')
+        ? '/console'
+        : window.location.pathname.startsWith('/app')
+        ? '/app'
+        : '';
+      const suffix = TAB_PATH_MAP[tabId] || '/';
+      const targetUrl = basePrefix
+        ? suffix === '/'
+          ? basePrefix
+          : `${basePrefix}${suffix}`
+        : suffix;
+      if (window.location.pathname !== targetUrl) {
+        window.history.pushState({ tab: tabId }, '', targetUrl);
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [user, notify]
+  );
+
+  const handleToggleCollapse = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('ryubreed-sidebar-collapsed', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
     });
+  }, []);
 
-    const fbData = await fbRes.json();
-    if (!fbRes.ok || !fbData.idToken) {
-      const msg = fbData.error?.message || 'Invalid email or password.';
-      throw new Error(msg.replace(/_/g, ' '));
-    }
-
-    // Exchange ID token with session
-    const csrfToken = session?.csrfToken;
-    const loginRes = await fetch('/auth/login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-csrf-token': csrfToken,
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        idToken: fbData.idToken,
-        _csrf: csrfToken,
-      }),
-    });
-
-    const loginData = await loginRes.json();
-    if (!loginRes.ok) {
-      throw new Error(loginData.error || 'Authentication denied. You may lack administrative privileges.');
-    }
-
-    await checkSession();
-    setCurrentTab('dashboard');
-  };
-
-  // Handle Logout
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     try {
-      const csrfToken = session?.csrfToken;
       await fetch('/auth/logout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-csrf-token': csrfToken || '',
-          Accept: 'application/json',
         },
-        body: JSON.stringify({ _csrf: csrfToken || '' }),
+        body: JSON.stringify({ _csrf: csrfToken }),
+        credentials: 'same-origin',
       });
-    } finally {
-      setSession(null);
-      await checkSession();
+    } catch {
+      // Proceed to clear client state regardless
     }
-  };
+    setAuthenticated(false);
+    setUser(null);
+    setWorkerStatus(null);
+    await loadSession();
+    notify('Signed out of RyuBreed Admin Console.', 'info');
+  }, [csrfToken, loadSession, notify]);
 
-  // Perform Mutation Action
-  const handleAction = async (endpoint, payload, method = 'POST') => {
-    setTabError(null);
-    setSuccessMsg(null);
-    const csrfToken = session?.csrfToken;
-
-    const upperMethod = (method || 'POST').toUpperCase();
-    const res = await fetch(endpoint, {
-      method: upperMethod,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-csrf-token': csrfToken,
-        Accept: 'application/json',
-      },
-      body: upperMethod === 'GET' || upperMethod === 'HEAD'
-        ? undefined
-        : JSON.stringify({
-            ...(payload || {}),
-            _csrf: csrfToken,
-          }),
-    });
-
-    const data = await res.json();
-    if (!res.ok || data.success === false) {
-      const err = data.error || 'Operation failed.';
-      setTabError(err);
-      throw new Error(err);
-    }
-
-    setSuccessMsg(data.message || 'Operation executed successfully.');
-    await loadTabData(currentTab);
-    return data;
-  };
-
-  // Initial loading state
-  if (checkingSession) {
+  if (sessionLoading) {
     return (
-      <div className="min-h-screen bg-zinc-950 flex items-center justify-center">
+      <div className="min-h-screen bg-canvas flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-          <span className="text-xs text-zinc-500 font-mono">Initializing console...</span>
+          <img
+            src="/public/images/app_icon.png"
+            alt="RyuBreed"
+            className="w-10 h-10 rounded-xl border border-line"
+          />
+          <div className="flex items-center gap-2 text-xs font-medium text-ink-secondary">
+            <span className="w-3.5 h-3.5 rounded-full border-2 border-brand/30 border-t-brand animate-spin" />
+            <span>Loading operations console...</span>
+          </div>
         </div>
       </div>
     );
   }
 
-  // Unauthenticated view
-  if (!session?.authenticated) {
+  if (!authenticated) {
     return (
-      <LoginView
-        onLogin={handleLogin}
-        error={tabError}
-      />
+      <>
+        <LoginView
+          csrfToken={csrfToken}
+          firebaseConfig={firebaseConfig}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onLoginSuccess={async () => {
+            await loadSession();
+            notify('Signed in successfully.', 'success');
+          }}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
     );
   }
 
+  const sharedProps = {
+    user,
+    csrfToken,
+    onNavigate: handleSelectTab,
+    onNotify: notify,
+    onWorkerStatus: setWorkerStatus,
+  };
+
+  const renderView = () => {
+    switch (activeTab) {
+      case 'dashboard':
+        return <DashboardView {...sharedProps} />;
+      case 'institutes':
+        return <InstitutesView {...sharedProps} />;
+      case 'subscriptions':
+        return <SubscriptionsView {...sharedProps} />;
+      case 'plans':
+        return <PlansView {...sharedProps} />;
+      case 'features':
+        return <FeaturesView {...sharedProps} />;
+      case 'app-config':
+        return <AppConfigView {...sharedProps} />;
+      case 'announcements':
+        return <AnnouncementsView {...sharedProps} />;
+      case 'data-transfer':
+        return <DataTransferView {...sharedProps} />;
+      case 'support':
+        return <SupportView {...sharedProps} />;
+      case 'audit':
+        return <AuditView {...sharedProps} />;
+      case 'admins':
+        return <AdminsView {...sharedProps} />;
+      default:
+        return <DashboardView {...sharedProps} />;
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans">
-      {/* Top Navbar */}
-      <Navbar
-        user={session.user}
+    <div className="min-h-screen bg-canvas text-ink flex">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        user={user}
         onLogout={handleLogout}
-        workerHealthy={workerHealthy}
-        mobileMenuOpen={mobileMenuOpen}
-        setMobileMenuOpen={setMobileMenuOpen}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleCollapse}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
       />
 
-      {/* Main Shell (Sidebar + Content) */}
-      <div className="flex-1 flex w-full">
-        <Sidebar
-          user={session.user}
-          currentTab={currentTab}
-          onSelectTab={setCurrentTab}
-          mobileOpen={mobileMenuOpen}
-          onCloseMobile={() => setMobileMenuOpen(false)}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <Navbar
+          activeTab={activeTab}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenCommandPalette={() => setCommandOpen(true)}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          workerStatus={workerStatus}
         />
 
-        <main className="admin-canvas flex-1 p-4 md:p-8 max-w-7xl mx-auto w-full overflow-y-auto scroll-smooth">
-          <div key={currentTab} className="admin-page">
-          {currentTab === 'dashboard' && (
-            <DashboardView
-              data={dashboardData}
-              monitoring={monitoringData}
-              onNavigate={setCurrentTab}
-              onRefresh={() => loadTabData('dashboard')}
-              loading={tabLoading}
-            />
-          )}
-
-          {currentTab === 'institutes' && (
-            <InstitutesView
-              institutes={institutes}
-              plans={plans}
-              features={features}
-              subscriptions={subscriptions}
-              payments={payments}
-              trials={trials}
-              user={session.user}
-              csrfToken={session.csrfToken || ''}
-              onRefresh={() => loadTabData('institutes')}
-              onAction={handleAction}
-              loading={tabLoading}
-              error={tabError}
-              successMsg={successMsg}
-            />
-          )}
-
-          {currentTab === 'subscriptions' && (
-            <SubscriptionsView
-              subscriptions={subscriptions}
-              payments={payments}
-              trials={trials}
-              plans={plans}
-              institutes={institutes}
-              user={session.user}
-              onAction={handleAction}
-              loading={tabLoading}
-              error={tabError}
-              successMsg={successMsg}
-            />
-          )}
-
-          {currentTab === 'plans' && (
-            <PlansView
-              plans={plans}
-              user={session.user}
-              onAction={handleAction}
-              loading={tabLoading}
-              error={tabError}
-              successMsg={successMsg}
-            />
-          )}
-
-          {currentTab === 'features' && (
-            <FeaturesView
-              features={features}
-              alwaysAccessibleRoutes={alwaysAccessibleRoutes}
-              user={session.user}
-              onRefresh={() => loadTabData('features')}
-              onAction={handleAction}
-              loading={tabLoading}
-              error={tabError}
-              successMsg={successMsg}
-            />
-          )}
-
-          {currentTab === 'app-config' && (
-            <AppConfigView
-              config={appConfig}
-              user={session.user}
-              onRefresh={() => loadTabData('app-config')}
-              onAction={handleAction}
-              loading={tabLoading}
-              error={tabError}
-              successMsg={successMsg}
-            />
-          )}
-
-          {currentTab === 'announcements' && (
-            <AnnouncementsView
-              announcements={announcements}
-              institutes={institutes}
-              plans={plans}
-              csrfToken={session.csrfToken || ''}
-              user={session.user}
-              onAction={handleAction}
-              loading={tabLoading}
-              error={tabError}
-              successMsg={successMsg}
-            />
-          )}
-
-          {currentTab === 'data-transfer' && (
-            <DataTransferView
-              user={session.user}
-              institutes={institutes}
-              csrfToken={session.csrfToken || ''}
-              metadata={dataTransferMeta}
-              onRefresh={() => loadTabData('data-transfer')}
-              error={tabError}
-              successMsg={successMsg}
-            />
-          )}
-
-          {currentTab === 'support' && (
-            <SupportView
-              user={session.user}
-              institutes={institutes}
-              csrfToken={session.csrfToken || ''}
-              jobs={operationalJobs}
-              onRefreshJobs={() => loadTabData('support')}
-            />
-          )}
-
-          {currentTab === 'audit' && (
-            <AuditView
-              logs={auditLogs}
-              institutes={institutes}
-              admins={admins}
-              loading={tabLoading}
-              error={tabError}
-            />
-          )}
-
-          {currentTab === 'admins' &&
-            hasPermission(session.user, PERMISSIONS.MANAGE_ADMINS) && (
-              <AdminsView
-                admins={admins}
-                currentUser={session.user}
-                onAction={handleAction}
-                loading={tabLoading}
-                error={tabError}
-                successMsg={successMsg}
-              />
-            )}
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div key={activeTab} className="console-page">
+            {renderView()}
           </div>
         </main>
       </div>
+
+      <CommandPalette
+        isOpen={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        user={user}
+        onSelectTab={handleSelectTab}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onLogout={handleLogout}
+      />
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
-

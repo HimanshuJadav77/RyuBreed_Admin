@@ -1,220 +1,102 @@
-import React, { useMemo, useState } from 'react';
-import DataTable, { StatusBadge } from '../components/DataTable.jsx';
-import DetailsDialog from '../components/DetailsDialog.jsx';
-import { isSuperAdmin } from '../utils/rbac.js';
-import { formatDateTime } from '../utils/format.js';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   Plus,
-  Check,
-  AlertTriangle,
-  Users,
-  Trash2,
+  RefreshCw,
   Send,
+  Trash2,
+  Users,
   Bell,
   Smartphone,
-  Monitor,
-  Clock3,
-  RotateCw,
   Calendar,
+  Megaphone,
 } from 'lucide-react';
+import PageHeader from '../components/PageHeader';
+import MetricCard from '../components/MetricCard';
+import DataTable, { StatusBadge } from '../components/DataTable';
+import { ConfirmDialog } from '../components/Modal';
+import { hasPermission } from '../utils/rbac';
+import { formatDate, formatNumber } from '../utils/format';
 
-const TARGET_LABELS = {
-  all: 'All Institutes / Users',
-  selected: 'Selected Institutes / Users',
-  plan: 'By Subscription Plan(s)',
-  trial: 'Trial Users',
-  active: 'Active Subscribers',
-  expiring_soon: 'Subscriptions Expiring Soon',
-  expired_or_revoked: 'Expired / Cancelled / Revoked',
+const EMPTY_FORM = {
+  title: '',
+  message: '',
+  severity: 'info',
+  channel: 'in_app',
+  audienceType: 'all',
+  targetPlanId: '',
+  targetInstituteIds: [],
+  sendMode: 'immediate',
+  startsAt: '',
+  endsAt: '',
+  actionUrl: '',
 };
 
-const DELIVERY_OPTIONS = [
-  { value: 'in_app', label: 'In-app', icon: Monitor, hint: 'Banner inside the Flutter app only.' },
-  { value: 'fcm', label: 'Push (FCM)', icon: Smartphone, hint: 'Android push notification to registered devices.' },
-  { value: 'both', label: 'In-app + Push', icon: Send, hint: 'In-app banner plus Android push notification.' },
-];
-
-const DELIVERY_LABELS = {
-  in_app: 'In-app',
-  fcm: 'FCM push',
-  both: 'In-app + push',
-};
-
-const PUSH_TONES = {
-  sent: 'success',
-  partial: 'warning',
-  failed: 'danger',
-  pending: 'info',
-  sending: 'info',
-  skipped: 'neutral',
-  not_requested: 'neutral',
-};
-
-function pushLabel(status) {
-  if (!status || status === 'not_requested') return 'No push';
-  return status.replace('_', ' ');
-}
-
-function windowLabel(ann) {
-  if (!ann.startsAt && !ann.endsAt) return 'Always active';
-  if (ann.startsAt && ann.endsAt) {
-    return `${formatDateTime(ann.startsAt)} → ${formatDateTime(ann.endsAt)}`;
-  }
-  if (ann.startsAt) return `From ${formatDateTime(ann.startsAt)}`;
-  return `Until ${formatDateTime(ann.endsAt)}`;
-}
-
-const SEND_MODES = {
-  immediate: 'Send Immediately (FCM)',
-  scheduled: 'Schedule (Start/End)',
-};
-
-function sendModeLabel(mode) {
-  return SEND_MODES[mode] || 'Send Immediately (FCM)';
-}
-
-function isScheduledMode(ann) {
-  return ann.status === 'scheduled' || !!(ann.startsAt || ann.endsAt);
-}
-
-function isImmediateMode(ann) {
-  return ann.status === 'published' && !ann.startsAt && !ann.endsAt;
-}
-
-export default function AnnouncementsView({
-  announcements = [],
-  institutes = [],
-  plans = [],
-  csrfToken = '',
-  user = null,
-  onAction,
-  loading,
-  error,
-  successMsg,
-}) {
-  const canPublish = isSuperAdmin(user);
+export default function AnnouncementsView({ user, csrfToken, onNotify }) {
+  const [announcements, setAnnouncements] = useState([]);
+  const [institutes, setInstitutes] = useState([]);
+  const [plans, setPlans] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState(null);
 
-  const [title, setTitle] = useState('');
-  const [message, setMessage] = useState('');
-  const [type, setType] = useState('announcement');
-  const [priority, setPriority] = useState('normal');
-  const [targetType, setTargetType] = useState('all');
-  const [targetInstituteIds, setTargetInstituteIds] = useState([]);
-  const [targetPlanIds, setTargetPlanIds] = useState([]);
-  const [expiringWithinDays, setExpiringWithinDays] = useState(7);
-  const [deliveryChannel, setDeliveryChannel] = useState('both');
-  const [status, setStatus] = useState('draft');
-  const [isActive, setIsActive] = useState(true);
-  const [dismissible, setDismissible] = useState(true);
-  const [sendMode, setSendMode] = useState('immediate');
-  const [startsAt, setStartsAt] = useState('');
-  const [endsAt, setEndsAt] = useState('');
-  const [resendPush, setResendPush] = useState(false);
-  const [audiencePreview, setAudiencePreview] = useState(null);
+  const [composing, setComposing] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [previewResult, setPreviewResult] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [localError, setLocalError] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const filtered = useMemo(() => {
-    return announcements.filter((a) => {
-      if (statusFilter === 'all') return true;
-      return a.status === statusFilter;
-    });
-  }, [announcements, statusFilter]);
+  const canManage = hasPermission(user, 'announcements.manage');
 
-  const summary = useMemo(() => {
-    const live = announcements.filter((a) => a.status === 'published' && a.isActive !== false).length;
-    const pushEnabled = announcements.filter(
-      (a) => a.deliveryChannel === 'fcm' || a.deliveryChannel === 'both'
-    ).length;
-    const scheduled = announcements.filter((a) => a.status === 'scheduled').length;
-    return { live, pushEnabled, scheduled };
-  }, [announcements]);
-
-  const instById = useMemo(() => {
-    const map = new Map();
-    for (const inst of institutes) {
-      const id = inst.instituteId || inst.id || inst._id;
-      if (id) map.set(String(id), inst);
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [annRes, instRes, planRes] = await Promise.all([
+        fetch('/api/announcements', { credentials: 'same-origin' }),
+        fetch('/api/institutes', { credentials: 'same-origin' }).catch(() => null),
+        fetch('/api/plans', { credentials: 'same-origin' }).catch(() => null),
+      ]);
+      const annJson = await annRes.json();
+      if (!annRes.ok || annJson.success === false) {
+        throw new Error(annJson.error || 'Failed to load announcements');
+      }
+      setAnnouncements(Array.isArray(annJson.announcements) ? annJson.announcements : []);
+      if (instRes?.ok) {
+        const ij = await instRes.json();
+        setInstitutes(Array.isArray(ij.institutes) ? ij.institutes : []);
+      }
+      if (planRes?.ok) {
+        const pj = await planRes.json();
+        setPlans(Array.isArray(pj.plans) ? pj.plans : []);
+      }
+    } catch (err) {
+      onNotify?.(err.message || 'Unable to load announcements', 'error');
+    } finally {
+      setLoading(false);
     }
-    return map;
-  }, [institutes]);
+  }, [onNotify]);
 
-  const planNameById = useMemo(() => {
-    const map = new Map();
-    for (const plan of plans) {
-      if (plan.id) map.set(String(plan.id).toLowerCase(), plan.name || plan.id);
-    }
-    return map;
-  }, [plans]);
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
-  const openNew = () => {
-    setEditing(null);
-    setTitle('');
-    setMessage('');
-    setType('announcement');
-    setPriority('normal');
-    setTargetType('all');
-    setTargetInstituteIds([]);
-    setTargetPlanIds([]);
-    setExpiringWithinDays(7);
-    setDeliveryChannel('both');
-    setSendMode('immediate');
-    setStatus('draft');
-    setIsActive(true);
-    setDismissible(true);
-    setStartsAt('');
-    setEndsAt('');
-    setResendPush(false);
-    setAudiencePreview(null);
-    setLocalError(null);
-    setDialogOpen(true);
-  };
-
-  const openEdit = (ann) => {
-    setEditing(ann);
-    setTitle(ann.title || '');
-    setMessage(ann.message || '');
-    setType(ann.type || 'announcement');
-    setPriority(ann.priority || 'normal');
-    setTargetType(ann.targetType || 'all');
-    setTargetInstituteIds(Array.isArray(ann.targetInstituteIds) ? ann.targetInstituteIds : []);
-    setTargetPlanIds(Array.isArray(ann.targetPlanIds) ? ann.targetPlanIds : []);
-    setExpiringWithinDays(ann.expiringWithinDays || 7);
-    setDeliveryChannel(ann.deliveryChannel || 'in_app');
-    
-    // NEW: Set send mode based on announcement state
-    if (isImmediateMode(ann)) {
-      setSendMode('immediate');
-      setStatus('published');
-    } else if (isScheduledMode(ann)) {
-      setSendMode('scheduled');
-      setStatus('scheduled');
-    } else {
-      setSendMode('immediate');
-      setStatus('draft');
-    }
-    
-    setStartsAt(ann.startsAt ? ann.startsAt.slice(0, 16) : '');
-    setEndsAt(ann.endsAt ? ann.endsAt.slice(0, 16) : '');
-    setDismissible(ann.dismissible !== false);
-    setResendPush(false);
-    setAudiencePreview(null);
-    setLocalError(null);
-    setDialogOpen(true);
-  };
-
-  const toggleSelection = (list, setList, value) => {
-    setAudiencePreview(null);
-    setList(list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
-  };
+  const buildPayload = () => ({
+    title: form.title.trim(),
+    message: form.message.trim(),
+    body: form.message.trim(),
+    severity: form.severity,
+    channel: form.channel,
+    deliveryChannel: form.channel,
+    audienceType: form.audienceType,
+    targetPlanId: form.audienceType === 'plan' ? form.targetPlanId : undefined,
+    targetInstituteIds: form.audienceType === 'selected' ? form.targetInstituteIds : undefined,
+    sendMode: form.sendMode,
+    startsAt: form.sendMode === 'scheduled' && form.startsAt ? new Date(form.startsAt).toISOString() : undefined,
+    endsAt: form.sendMode === 'scheduled' && form.endsAt ? new Date(form.endsAt).toISOString() : undefined,
+    actionUrl: form.actionUrl.trim() || undefined,
+    _csrf: csrfToken,
+  });
 
   const handlePreviewAudience = async () => {
-    setLocalError(null);
     setPreviewLoading(true);
     try {
       const res = await fetch('/api/announcements/preview', {
@@ -222,729 +104,585 @@ export default function AnnouncementsView({
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'X-CSRF-Token': csrfToken,
+          'x-csrf-token': csrfToken || '',
         },
-        body: JSON.stringify({
-          targetType,
-          targetInstituteIds: targetType === 'selected' ? targetInstituteIds : [],
-          targetPlanIds: targetType === 'plan' ? targetPlanIds : [],
-          expiringWithinDays,
-          deliveryChannel,
-        }),
+        credentials: 'same-origin',
+        body: JSON.stringify(buildPayload()),
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || 'Could not preview audience.');
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Audience preview failed');
       }
-      setAudiencePreview(json);
+      setPreviewResult(data.preview || data);
     } catch (err) {
-      setLocalError(err.message);
+      onNotify?.(err.message || 'Unable to preview audience', 'error');
     } finally {
       setPreviewLoading(false);
     }
   };
 
-  const handleDelete = async () => {
-    if (!editing?.id || !canPublish) return;
-    if (!window.confirm(`Delete announcement "${editing.title}"? This action is audited.`)) return;
-    setSubmitting(true);
-    setLocalError(null);
+  const handlePublish = async (event) => {
+    event.preventDefault();
+    if (!form.title.trim() || !form.message.trim()) {
+      onNotify?.('Title and message body are required.', 'warning');
+      return;
+    }
+    if (form.sendMode === 'scheduled' && !form.startsAt) {
+      onNotify?.('Choose a start date and time for scheduled announcements.', 'warning');
+      return;
+    }
+
+    setSending(true);
     try {
-      await onAction(`/api/announcements/${encodeURIComponent(editing.id)}`, {}, 'DELETE');
-      setDialogOpen(false);
-    } catch (err) {
-      setLocalError(err.message || 'Failed to delete announcement.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSave = async (e) => {
-    e.preventDefault();
-    if (!canPublish) return;
-    setLocalError(null);
-
-    if (!title.trim() || !message.trim()) {
-      setLocalError('Title and message are required.');
-      return;
-    }
-    if (targetType === 'selected' && targetInstituteIds.length === 0) {
-      setLocalError('Select at least one target institute.');
-      return;
-    }
-    if (sendMode === 'scheduled' && !startsAt) {
-      setLocalError('Choose a start time for scheduled announcements.');
-      return;
-    }
-    if (targetType === 'plan' && targetPlanIds.length === 0) {
-      setLocalError('Select at least one subscription plan.');
-      return;
-    }
-    if (targetType === 'expiring_soon') {
-      const days = Number(expiringWithinDays);
-      if (!Number.isFinite(days) || days < 1 || days > 90) {
-        setLocalError('Expiring window must be between 1 and 90 days.');
-        return;
-      }
-    }
-
-    setSubmitting(true);
-    try {
-      await onAction('/api/announcements', {
-        ...(editing?.id ? { id: editing.id } : {}),
-        title: title.trim(),
-        message: message.trim(),
-        type,
-        priority,
-        targetType,
-        targetInstituteIds: targetType === 'selected' ? targetInstituteIds : [],
-        targetPlanIds: targetType === 'plan' ? targetPlanIds : [],
-        expiringWithinDays: Number(expiringWithinDays) || 7,
-        deliveryChannel,
-        status,
-        isActive,
-        dismissible,
-        resendPush,
-        sendMode,
-        startsAt: startsAt ? new Date(startsAt).toISOString() : null,
-        endsAt: endsAt ? new Date(endsAt).toISOString() : null,
+      const res = await fetch('/api/announcements', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-csrf-token': csrfToken || '',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify(buildPayload()),
       });
-      setDialogOpen(false);
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Failed to publish announcement');
+      }
+      onNotify?.(
+        form.sendMode === 'scheduled'
+          ? 'Announcement scheduled successfully'
+          : 'Announcement published',
+        'success'
+      );
+      setForm(EMPTY_FORM);
+      setPreviewResult(null);
+      setComposing(false);
+      await fetchData();
     } catch (err) {
-      setLocalError(err.message || 'Failed to save announcement.');
+      onNotify?.(err.message || 'Unable to send announcement', 'error');
     } finally {
-      setSubmitting(false);
+      setSending(false);
     }
   };
 
-  const columns = [
-    {
-      key: 'title',
-      label: 'Announcement',
-      sortable: true,
-      render: (a) => (
-        <div className="min-w-0">
-          <div className="font-medium text-zinc-200 truncate max-w-[18rem]">{a.title}</div>
-          <div className="text-[11px] text-zinc-400 truncate max-w-[18rem]">{a.message}</div>
-        </div>
-      ),
-    },
-    {
-      key: 'status',
-      label: 'Status',
-      sortable: true,
-      render: (a) => {
-        const statusValue = a.isActive === false ? 'inactive' : (a.status || 'draft');
-        return <StatusBadge status={statusValue}>{statusValue}</StatusBadge>;
-      },
-    },
-    {
-      key: 'type',
-      label: 'Type',
-      sortable: true,
-      render: (a) => <span className="text-[11px] text-zinc-300 capitalize">{a.type}</span>,
-    },
-    {
-      key: 'priority',
-      label: 'Priority',
-      sortable: true,
-      render: (a) => <span className="capitalize text-zinc-300">{a.priority}</span>,
-    },
-    {
-      key: 'targetType',
-      label: 'Audience',
-      sortable: true,
-      sortValue: (a) => TARGET_LABELS[a.targetType] || a.targetType || '',
-      render: (a) => {
-        if (a.targetType === 'selected') {
-          const ids = a.targetInstituteIds || [];
-          const names = ids.map((id) => instById.get(String(id))?.name).filter(Boolean);
-          return (
-            <div className="min-w-0 max-w-[16rem]">
-              <div className="text-zinc-200">
-                {ids.length} institute{ids.length === 1 ? '' : 's'}
-              </div>
-              {names.length > 0 && (
-                <div className="text-[11px] text-zinc-400 truncate">
-                  {names.slice(0, 2).join(', ')}
-                  {names.length > 2 ? ` +${names.length - 2} more` : ''}
-                </div>
-              )}
-            </div>
-          );
-        }
-        if (a.targetType === 'plan') {
-          const ids = a.targetPlanIds || [];
-          const labels = ids.map((id) => planNameById.get(String(id).toLowerCase()) || id);
-          return (
-            <div className="min-w-0 max-w-[16rem] text-[11px] text-zinc-300 truncate">
-              {labels.join(', ') || 'No plans selected'}
-            </div>
-          );
-        }
-        if (a.targetType === 'expiring_soon') {
-          return (
-            <span className="text-[11px] text-zinc-300">
-              Expiring within {a.expiringWithinDays || 7} days
-            </span>
-          );
-        }
-        return <span className="text-[11px] text-zinc-300">{TARGET_LABELS[a.targetType] || 'All institutes'}</span>;
-      },
-    },
-    {
-      key: 'deliveryChannel',
-      label: 'Delivery',
-      sortable: true,
-      render: (a) => (
-        <div className="flex flex-col gap-1">
-          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-300">
-            {a.deliveryChannel === 'fcm' || a.deliveryChannel === 'both' ? (
-              <Smartphone size={11} className="text-indigo-400" />
-            ) : (
-              <Monitor size={11} className="text-zinc-500" />
-            )}
-            {DELIVERY_LABELS[a.deliveryChannel] || 'In-app'}
-          </span>
-          {(a.deliveryChannel === 'fcm' || a.deliveryChannel === 'both') && (
-            <StatusBadge status={a.pushStatus} tone={PUSH_TONES[a.pushStatus] || 'neutral'}>
-              {pushLabel(a.pushStatus)}
-            </StatusBadge>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: 'startsAt',
-      label: 'Schedule',
-      sortable: true,
-      sortValue: (a) => a.startsAt || a.createdAt || '',
-      render: (a) => {
-        // Show the send mode indicator
-        const mode = a.sendMode || 'immediate';
-        const modeLabel = sendModeLabel(mode);
-        
-        if (isScheduledMode(a) && a.startsAt) {
-          return (
-            <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
-              <Calendar size={11} className="text-zinc-600" />
-              {formatDateTime(a.startsAt)} → {formatDateTime(a.endsAt || a.createdAt)}
-              <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
-                <Calendar size={11} className="text-zinc-600" />
-                {modeLabel}
-              </span>
-            </span>
-          );
-        }
-        if (isImmediateMode(a)) {
-          return (
-            <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
-              <Smartphone size={11} className="text-indigo-400" />
-              {modeLabel}
-            </span>
-          );
-        }
-        return (
-          <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
-            <Calendar size={11} className="text-zinc-600" />
-            {modeLabel}
-          </span>
-        );
-      },
-    },
-    {
-      key: 'actions',
-      label: 'Actions',
-      align: 'right',
-      render: (a) => (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            openEdit(a);
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setSending(true);
+    try {
+      const res = await fetch(`/api/announcements/${encodeURIComponent(deleteTarget.id)}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-csrf-token': csrfToken || '',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({ _csrf: csrfToken }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Delete failed');
+      }
+      onNotify?.('Announcement deleted', 'success');
+      setDeleteTarget(null);
+      await fetchData();
+    } catch (err) {
+      onNotify?.(err.message || 'Unable to delete announcement', 'error');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const filtered = useMemo(() => {
+    if (statusFilter === 'all') return announcements;
+    return announcements.filter(
+      (a) => String(a.status || 'published').toLowerCase() === statusFilter
+    );
+  }, [announcements, statusFilter]);
+
+  const activeCount = announcements.filter((a) =>
+    ['active', 'published'].includes(String(a.status || 'published').toLowerCase())
+  ).length;
+  const scheduledCount = announcements.filter(
+    (a) => String(a.status || '').toLowerCase() === 'scheduled'
+  ).length;
+
+  // ==================== COMPOSER VIEW ====================
+  if (composing) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          backLabel="Back to Announcements"
+          onBack={() => {
+            setComposing(false);
+            setPreviewResult(null);
           }}
-          className="px-2.5 py-1 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
-        >
-          {canPublish ? 'Edit' : 'View'}
-        </button>
-      ),
-    },
-  ];
-
-  const pushSelected = deliveryChannel === 'fcm' || deliveryChannel === 'both';
-  const hasPushHistory = ['sent', 'partial', 'failed', 'skipped'].includes(editing?.pushStatus);
-  const saveLabel = submitting
-    ? 'Saving...'
-    : status === 'published' && pushSelected
-    ? 'Save & Send Push'
-    : 'Save Announcement';
-
-  return (
-    <div className="space-y-5 max-w-7xl">
-      {!dialogOpen && (
-        <>
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-            <div>
-              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Announcements</h1>
-              <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-                Target institutes, plans, or subscriptions nearing expiry. Deliver in-app, push, or both.
-              </p>
-            </div>
-            {canPublish && (
-              <button
-                type="button"
-                onClick={openNew}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-xs font-medium text-white shadow-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
-              >
-                <Plus size={14} />
-                <span>New announcement</span>
-              </button>
-            )}
-          </div>
-
-          {successMsg && (
-            <div className="p-3 rounded-lg border border-emerald-800/50 bg-emerald-950/30 text-emerald-300 text-xs flex items-center gap-2 animate-in" role="status" aria-live="polite">
-              <Check size={14} />
-              <span>{successMsg}</span>
-            </div>
-          )}
-          {error && (
-            <div className="p-3 rounded-lg border border-red-800/50 bg-red-950/30 text-red-300 text-xs flex items-center gap-2 animate-in" role="alert">
-              <AlertTriangle size={14} />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <DataTable
-            rows={filtered}
-            columns={columns}
-            rowKey={(a) => a.id}
-            searchPlaceholder="Search announcements by title, message, target, or channel..."
-            searchFields={[
-              'title',
-              'message',
-              'type',
-              'targetType',
-              'deliveryChannel',
-              'priority',
-              (a) =>
-                (a.targetInstituteIds || [])
-                  .map((id) => instById.get(String(id))?.name)
-                  .filter(Boolean)
-                  .join(' '),
-              (a) =>
-                (a.targetPlanIds || [])
-                  .map((id) => planNameById.get(String(id).toLowerCase()))
-                  .filter(Boolean)
-                  .join(' '),
-            ]}
-            filters={[
-              {
-                id: 'annStatus',
-                label: 'Status',
-                value: statusFilter,
-                onChange: setStatusFilter,
-                options: [
-                  { value: 'all', label: 'All statuses' },
-                  { value: 'draft', label: 'Draft' },
-                  { value: 'scheduled', label: 'Scheduled' },
-                  { value: 'published', label: 'Published' },
-                  { value: 'expired', label: 'Expired' },
-                  { value: 'cancelled', label: 'Cancelled' },
-                ],
-              },
-            ]}
-            loading={loading}
-            emptyMessage="No announcements created yet."
-            onRowClick={openEdit}
-          />
-        </>
-      )}
-
-      {dialogOpen && (
-        <div className="space-y-5 text-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-            <div className="flex items-start gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setDialogOpen(false)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shrink-0"
-              >
-                <ArrowLeft size={14} />
-                Back
-              </button>
-              <div className="min-w-0">
-                <h1 className="text-xl font-semibold text-zinc-100 tracking-tight truncate">
-                  {editing ? `Edit announcement — ${editing.title}` : 'New announcement'}
-                </h1>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  In-app banners and Android push delivery.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {canPublish && editing?.id && (
-                <button
-                  type="button"
-                  onClick={handleDelete}
-                  disabled={submitting}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 hover:bg-red-900/50 transition-colors"
-                >
-                  <Trash2 size={13} /> Delete
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setDialogOpen(false)}
-                className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50 transition-colors"
-              >
-                {canPublish ? 'Cancel' : 'Close'}
-              </button>
-              {canPublish && (
-                <button
-                  type="submit"
-                  form="announcement-form"
-                  disabled={submitting}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-medium disabled:opacity-50 transition-all duration-200"
-                >
-                  {pushSelected && status === 'published' && <Send size={13} />}
-                  {saveLabel}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="p-5 rounded-xl border border-zinc-800 bg-zinc-900/40">
-            <form id="announcement-form" onSubmit={handleSave} className="space-y-4">
-              {localError && (
-                <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">{localError}</div>
-              )}
-
-          <div className="space-y-3">
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">Title *</label>
-              <input
-                type="text"
-                disabled={!canPublish}
-                required
-                maxLength={140}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Scheduled maintenance this Sunday"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200 placeholder-zinc-600 disabled:opacity-60 focus:outline-none focus:border-indigo-500/70 focus:ring-2 focus:ring-indigo-500/20 transition"
-              />
-            </div>
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">Message *</label>
-              <textarea
-                rows={3}
-                disabled={!canPublish}
-                required
-                maxLength={1000}
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder="Write a concise message for institute owners..."
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200 placeholder-zinc-600 disabled:opacity-60 focus:outline-none focus:border-indigo-500/70 focus:ring-2 focus:ring-indigo-500/20 transition"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">Type</label>
-              <select disabled={!canPublish} value={type} onChange={(e) => setType(e.target.value)} className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-indigo-500/70 transition">
-                <option value="announcement">Announcement</option>
-                <option value="maintenance">Maintenance Notice</option>
-                <option value="subscription_reminder">Subscription Reminder</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">Priority</label>
-              <select disabled={!canPublish} value={priority} onChange={(e) => setPriority(e.target.value)} className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-indigo-500/70 transition">
-                <option value="low">Low</option>
-                <option value="normal">Normal</option>
-                <option value="high">High</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">Status</label>
-              <select disabled={!canPublish} value={status} onChange={(e) => setStatus(e.target.value)} className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-indigo-500/70 transition">
-                <option value="draft">Draft</option>
-                <option value="scheduled">Scheduled</option>
-                <option value="published">Published</option>
-                <option value="expired">Expired</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between mb-1.5">
-            <label className="block font-medium text-zinc-300">Delivery</label>
-            <span className="hidden sm:inline text-[10px] text-zinc-500 text-right ml-3">
-              {DELIVERY_OPTIONS.find((o) => o.value === deliveryChannel)?.hint}
-            </span>
-          </div>
-          <div role="group" aria-label="Delivery channel" className="grid grid-cols-3 gap-1.5 p-1 rounded-lg border border-zinc-800 bg-zinc-950">
-            {DELIVERY_OPTIONS.map((opt) => {
-              const Icon = opt.icon;
-              const selected = deliveryChannel === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  disabled={!canPublish}
-                  aria-pressed={selected}
-                  onClick={() => setDeliveryChannel(opt.value)}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-2 text-[11px] font-medium transition-all duration-200 disabled:opacity-50 ${
-                    selected ? 'bg-indigo-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
-                  }`}
-                >
-                  <Icon size={13} />
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-          {pushSelected && (
-            <p className="mt-1.5 text-[10px] text-zinc-500 leading-relaxed">
-              Sent on publish. Scheduled announcements go out when the hourly worker reaches the start time.
-            </p>
-          )}
-
-          <div className="flex flex-wrap gap-6 py-1">
-            <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
-              <input type="checkbox" disabled={!canPublish} checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
-              Active (visible when published)
-            </label>
-            <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
-              <input type="checkbox" disabled={!canPublish} checked={dismissible} onChange={(e) => setDismissible(e.target.checked)} />
-              Dismissible by institute users
-            </label>
-            {canPublish && editing?.id && pushSelected && hasPushHistory && (
-              <label className="inline-flex items-center gap-2 text-xs text-amber-300">
-                <input type="checkbox" checked={resendPush} onChange={(e) => setResendPush(e.target.checked)} />
-                <RotateCw size={12} /> Re-send push on save
-              </label>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">Send Mode</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  value="immediate"
-                  onClick={() => setSendMode('immediate')}
-                  className={`px-3 py-1.5 rounded border border-zinc-800 ${sendMode === 'immediate' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200 bg-zinc-900/50'}`}
-                >
-                  Send Immediately (FCM)
-                </button>
-                <button
-                  type="button"
-                  value="scheduled"
-                  onClick={() => setSendMode('scheduled')}
-                  className={`px-3 py-1.5 rounded border border-zinc-800 ${sendMode === 'scheduled' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200 bg-zinc-900/50'}`}
-                >
-                  Schedule (Start/End)
-                </button>
-              </div>
-              {sendMode === 'scheduled' && (
-                <p className="mt-2 text-[10px] text-zinc-500">
-                  Announcement will be sent when the hourly worker reaches the start time.
-                </p>
-              )}
-            </div>
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">Audience</label>
+          title="Compose Announcement"
+          description="Broadcast targeted in-app notices and Android FCM push notifications."
+          actions={
+            <>
               <button
                 type="button"
                 onClick={handlePreviewAudience}
                 disabled={previewLoading}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-[11px] text-zinc-200 transition-colors disabled:opacity-50"
+                className="btn btn-md btn-secondary"
               >
-                <Users size={12} />
-                {previewLoading ? 'Calculating...' : 'Preview'}
+                <Users className="w-4 h-4" />
+                {previewLoading ? 'Calculating...' : 'Preview Audience'}
               </button>
-            </div>
-            <select
-              disabled={!canPublish}
-              value={targetType}
-              onChange={(e) => {
-                setTargetType(e.target.value);
-                setAudiencePreview(null);
-              }}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-indigo-500/70 transition"
-            >
-              {Object.entries(TARGET_LABELS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={handlePublish}
+                className="btn btn-md btn-primary"
+              >
+                <Send className="w-4 h-4" />
+                {sending
+                  ? 'Sending...'
+                  : form.sendMode === 'scheduled'
+                  ? 'Schedule Broadcast'
+                  : 'Publish Now'}
+              </button>
+            </>
+          }
+        />
 
-            {targetType === 'expiring_soon' && (
-              <div className="flex items-center gap-2 text-xs text-zinc-300">
-                <Clock3 size={13} className="text-amber-400" />
-                <span>Expiring within</span>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left: Composer Form */}
+          <form onSubmit={handlePublish} className="lg:col-span-7 space-y-5">
+            <section className="panel p-5 space-y-4">
+              <div>
+                <label className="field-label">Headline *</label>
                 <input
-                  type="number"
-                  min={1}
-                  max={90}
-                  disabled={!canPublish}
-                  value={expiringWithinDays}
-                  onChange={(e) => {
-                    setExpiringWithinDays(e.target.value);
-                    setAudiencePreview(null);
-                  }}
-                  className="w-16 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-zinc-200 focus:outline-none focus:border-indigo-500/70 transition"
+                  type="text"
+                  required
+                  value={form.title}
+                  onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+                  placeholder="Scheduled Billing Update"
+                  className="field-input"
                 />
-                <span>days</span>
               </div>
-            )}
 
-            {targetType === 'selected' && (
-              <div className="max-h-36 overflow-y-auto p-2 rounded-lg border border-zinc-800 bg-zinc-950 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {institutes.map((inst) => {
-                  const id = inst.instituteId || inst.id;
-                  return (
-                    <label key={id} className="inline-flex items-center gap-2 text-xs text-zinc-300 rounded px-1 py-0.5 hover:bg-zinc-900/60 transition-colors">
-                      <input
-                        type="checkbox"
-                        disabled={!canPublish}
-                        checked={targetInstituteIds.includes(id)}
-                        onChange={() => toggleSelection(targetInstituteIds, setTargetInstituteIds, id)}
-                      />
-                      <span className="truncate">{inst.name || id} ({id})</span>
-                    </label>
-                  );
-                })}
+              <div>
+                <label className="field-label">Message Body *</label>
+                <textarea
+                  rows={4}
+                  required
+                  value={form.message}
+                  onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))}
+                  placeholder="Write a clear, actionable announcement for institute administrators..."
+                  className="field-input"
+                />
               </div>
-            )}
 
-            {targetType === 'plan' && (
-              <div className="max-h-32 overflow-y-auto p-2 rounded-lg border border-zinc-800 bg-zinc-950 flex flex-wrap gap-3">
-                {plans.map((p) => (
-                  <label key={p.id} className="inline-flex items-center gap-2 text-xs text-zinc-300 rounded px-1 py-0.5 hover:bg-zinc-900/60 transition-colors">
-                    <input
-                      type="checkbox"
-                      disabled={!canPublish}
-                      checked={targetPlanIds.includes(p.id)}
-                      onChange={() => toggleSelection(targetPlanIds, setTargetPlanIds, p.id)}
-                    />
-                    <span>{p.name} ({p.id})</span>
-                  </label>
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="field-label">Delivery Channel</label>
+                  <div className="segmented-track w-full grid grid-cols-3">
+                    {[
+                      { id: 'in_app', label: 'In-App' },
+                      { id: 'push', label: 'Push' },
+                      { id: 'both', label: 'Both' },
+                    ].map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setForm((f) => ({ ...f, channel: ch.id }))}
+                        className={`segmented-item text-center ${
+                          form.channel === ch.id ? 'segmented-item-active' : 'segmented-item-idle'
+                        }`}
+                      >
+                        {ch.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="field-label">Severity Tone</label>
+                  <select
+                    value={form.severity}
+                    onChange={(e) => setForm((f) => ({ ...f, severity: e.target.value }))}
+                    className="field-select w-full"
+                  >
+                    <option value="info">Information</option>
+                    <option value="warning">Warning / Reminder</option>
+                    <option value="critical">Urgent Alert</option>
+                  </select>
+                </div>
               </div>
-            )}
 
-            {audiencePreview && (
-              <div className="p-2.5 rounded-lg border border-indigo-800/50 bg-indigo-950/20 text-indigo-200 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    Estimated recipients: <strong>{audiencePreview.estimatedCount}</strong> of{' '}
-                    {audiencePreview.totalEvaluated} institute(s).
-                  </span>
-                  {pushSelected && (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-indigo-300/80">
-                      <Bell size={10} /> Push to registered devices
-                    </span>
+              {/* Audience Targeting */}
+              <div className="pt-3 border-t border-line space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="field-label">Target Audience</label>
+                    <select
+                      value={form.audienceType}
+                      onChange={(e) => setForm((f) => ({ ...f, audienceType: e.target.value }))}
+                      className="field-select w-full"
+                    >
+                      <option value="all">All Institutes</option>
+                      <option value="active">Active Subscribers</option>
+                      <option value="trial">Trial Institutes</option>
+                      <option value="expiring_soon">Expiring Soon</option>
+                      <option value="plan">Specific Plan Tier</option>
+                      <option value="selected">Selected Institutes</option>
+                    </select>
+                  </div>
+
+                  {form.audienceType === 'plan' && (
+                    <div>
+                      <label className="field-label">Target Plan</label>
+                      <select
+                        value={form.targetPlanId}
+                        onChange={(e) => setForm((f) => ({ ...f, targetPlanId: e.target.value }))}
+                        className="field-select w-full"
+                      >
+                        <option value="">Select plan...</option>
+                        {plans.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
                 </div>
-                {audiencePreview.matchedInstituteNames?.length > 0 && (
-                  <div className="mt-1 text-[10px] text-indigo-300/70 truncate">
-                    Includes: {audiencePreview.matchedInstituteNames.join(', ')}
+
+                {form.audienceType === 'selected' && (
+                  <div>
+                    <label className="field-label">
+                      Select Institutes ({form.targetInstituteIds.length} chosen)
+                    </label>
+                    <div className="max-h-40 overflow-y-auto rounded-lg border border-line bg-elevated divide-y divide-line">
+                      {institutes.map((inst) => {
+                        const checked = form.targetInstituteIds.includes(inst.id);
+                        return (
+                          <label
+                            key={inst.id}
+                            className="flex items-center gap-2.5 px-3 py-2 text-xs text-ink cursor-pointer hover:bg-hover"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setForm((f) => ({
+                                  ...f,
+                                  targetInstituteIds: checked
+                                    ? f.targetInstituteIds.filter((id) => id !== inst.id)
+                                    : [...f.targetInstituteIds, inst.id],
+                                }))
+                              }
+                              className="rounded accent-brand"
+                            />
+                            <span className="truncate flex-1">{inst.name || inst.id}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
-            )}
 
-            {editing?.id && pushSelected && (
-              <div className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span className="inline-flex items-center gap-1.5">
-                  <Bell size={11} className="text-indigo-400" />
-                  Last push: <StatusBadge status={editing.pushStatus} tone={PUSH_TONES[editing.pushStatus] || 'neutral'}>{pushLabel(editing.pushStatus)}</StatusBadge>
-                </span>
-                <span>Recipients: {editing.pushRecipients || 0}</span>
-                <span>Devices: {editing.pushDeviceCount || 0}</span>
-                <span>Delivered: {editing.pushDelivered || 0}</span>
-                {editing.pushFailed > 0 && <span className="text-amber-400">Failed: {editing.pushFailed}</span>}
-                {editing.pushSentAt && <span>Sent: {formatDateTime(editing.pushSentAt)}</span>}
-              </div>
-            )}
-
-            {editing?.id && !pushSelected && (
-              <div className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span>In-app delivery only</span>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3 rounded-xl border border-zinc-800 bg-zinc-950/60">
-              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500 mb-2">
-                <Monitor size={11} /> In-app preview
-              </div>
-              <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5">
-                <div className="font-semibold text-zinc-100">{title || 'Untitled announcement'}</div>
-                <div className="text-zinc-400 mt-0.5 leading-relaxed">{message || 'Message preview...'}</div>
-              </div>
-            </div>
-
-            {pushSelected && (
-              <div className="p-3 rounded-xl border border-zinc-800 bg-zinc-950/60">
-                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 mb-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Smartphone size={11} /> Android push preview
-                  </span>
-                  <span className="font-mono normal-case">{priority}</span>
-                </div>
-                <div className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-2.5">
-                  <div className="flex items-start gap-2">
-                    <img
-                      src="/public/images/app_logo.png"
-                      alt=""
-                      className="w-7 h-7 rounded-md object-contain bg-zinc-950 p-0.5 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-[10px] text-zinc-500">RyuBreed Academia · now</div>
-                      <div className="text-xs font-semibold text-zinc-100 truncate">
-                        {title || 'Announcement title'}
-                      </div>
-                      <div className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
-                        {message || 'Push notification message preview...'}
-                      </div>
-                    </div>
+              {/* Delivery Schedule */}
+              <div className="pt-3 border-t border-line space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="field-label mb-0">Delivery Timing</label>
+                  <div className="segmented-track">
+                    <button
+                      type="button"
+                      onClick={() => setForm((f) => ({ ...f, sendMode: 'immediate' }))}
+                      className={`segmented-item ${
+                        form.sendMode === 'immediate' ? 'segmented-item-active' : 'segmented-item-idle'
+                      }`}
+                    >
+                      Send Immediately
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm((f) => ({ ...f, sendMode: 'scheduled' }))}
+                      className={`segmented-item ${
+                        form.sendMode === 'scheduled' ? 'segmented-item-active' : 'segmented-item-idle'
+                      }`}
+                    >
+                      Schedule Window
+                    </button>
                   </div>
                 </div>
+
+                {form.sendMode === 'scheduled' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="field-label">Starts At *</label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={form.startsAt}
+                        onChange={(e) => setForm((f) => ({ ...f, startsAt: e.target.value }))}
+                        className="field-input font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label">Ends At (optional)</label>
+                      <input
+                        type="datetime-local"
+                        value={form.endsAt}
+                        onChange={(e) => setForm((f) => ({ ...f, endsAt: e.target.value }))}
+                        className="field-input font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
+            </section>
+          </form>
+
+          {/* Right: Live Previews & Audience Estimate */}
+          <div className="lg:col-span-5 space-y-5">
+            {previewResult && (
+              <section className="panel p-5 space-y-2 border-brand/30">
+                <p className="text-xs font-semibold uppercase tracking-wider text-brand">
+                  Audience Estimate
+                </p>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div className="p-3 rounded-lg bg-elevated border border-line">
+                    <p className="text-[11px] text-ink-muted">Institutes</p>
+                    <p className="text-xl font-display font-semibold tabular-nums text-ink">
+                      {formatNumber(previewResult.instituteCount ?? previewResult.matchedInstitutes ?? 0)}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-elevated border border-line">
+                    <p className="text-[11px] text-ink-muted">Push Tokens</p>
+                    <p className="text-xl font-display font-semibold tabular-nums text-ink">
+                      {formatNumber(previewResult.tokenCount ?? previewResult.pushTargets ?? 0)}
+                    </p>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* In-App Preview */}
+            {(form.channel === 'in_app' || form.channel === 'both') && (
+              <section className="panel p-5 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>In-App Notice Preview</span>
+                </div>
+                <div className="p-4 rounded-xl bg-elevated border border-line space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-ink">
+                      {form.title || 'Announcement headline'}
+                    </p>
+                    <StatusBadge
+                      status={
+                        form.severity === 'critical'
+                          ? 'error'
+                          : form.severity === 'warning'
+                          ? 'warning'
+                          : 'info'
+                      }
+                      label={form.severity}
+                    />
+                  </div>
+                  <p className="text-xs text-ink-secondary leading-relaxed whitespace-pre-wrap">
+                    {form.message || 'Your message body will appear here inside the app.'}
+                  </p>
+                </div>
+              </section>
+            )}
+
+            {/* Android Push Preview */}
+            {(form.channel === 'push' || form.channel === 'both') && (
+              <section className="panel p-5 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Android Push Preview</span>
+                </div>
+                <div className="p-3.5 rounded-xl bg-elevated border border-line flex items-start gap-3">
+                  <img
+                    src="/public/images/app_icon.png"
+                    alt="RyuBreed"
+                    className="w-8 h-8 rounded-lg border border-line shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-ink-muted">
+                        RyuBreed Academia · now
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-ink mt-0.5 truncate">
+                      {form.title || 'Notification title'}
+                    </p>
+                    <p className="text-xs text-ink-secondary line-clamp-2 mt-0.5">
+                      {form.message || 'Push notification body preview'}
+                    </p>
+                  </div>
+                </div>
+              </section>
             )}
           </div>
-
-          {editing?.id && pushSelected && (
-            <div className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="inline-flex items-center gap-1.5">
-                <Bell size={11} className="text-indigo-400" />
-                Last push: <StatusBadge status={editing.pushStatus} tone={PUSH_TONES[editing.pushStatus] || 'neutral'}>{pushLabel(editing.pushStatus)}</StatusBadge>
-              </span>
-              <span>Recipients: {editing.pushRecipients || 0}</span>
-              <span>Devices: {editing.pushDeviceCount || 0}</span>
-              <span>Delivered: {editing.pushDelivered || 0}</span>
-              {editing.pushFailed > 0 && <span className="text-amber-400">Failed: {editing.pushFailed}</span>}
-              {editing.pushSentAt && <span>Sent: {formatDateTime(editing.pushSentAt)}</span>}
-            </div>
-          )}
-
-          {editing?.id && !pushSelected && (
-            <div className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span>In-app delivery only</span>
-            </div>
-          )}
-            </form>
-          </div>
         </div>
-      )}
+      </div>
+    );
+  }
+
+  // ==================== LIST VIEW ====================
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Announcements"
+        description="Broadcast in-app notices and FCM push notifications to targeted institutes."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={fetchData}
+              disabled={loading}
+              className="btn btn-md btn-secondary"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setComposing(true)}
+                className="btn btn-md btn-primary"
+              >
+                <Plus className="w-4 h-4" />
+                New Announcement
+              </button>
+            )}
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <MetricCard
+          label="Total Broadcasts"
+          value={formatNumber(announcements.length)}
+          icon={Megaphone}
+          loading={loading}
+        />
+        <MetricCard label="Active / Sent" value={formatNumber(activeCount)} tone="ok" loading={loading} />
+        <MetricCard
+          label="Scheduled"
+          value={formatNumber(scheduledCount)}
+          icon={Calendar}
+          tone="brand"
+          loading={loading}
+        />
+      </div>
+
+      <DataTable
+        columns={[
+          {
+            key: 'title',
+            label: 'Announcement',
+            sortable: true,
+            render: (row) => (
+              <div className="min-w-0 max-w-md">
+                <p className="text-sm font-medium text-ink truncate">{row.title}</p>
+                <p className="text-xs text-ink-secondary line-clamp-1 mt-0.5">
+                  {row.message || row.body}
+                </p>
+              </div>
+            ),
+          },
+          {
+            key: 'audienceType',
+            label: 'Audience & Channel',
+            render: (row) => (
+              <div className="text-xs text-ink-secondary">
+                <span className="capitalize font-medium text-ink">
+                  {String(row.targetType || row.audienceType || 'all').replace(/_/g, ' ')}
+                </span>
+                <span className="text-ink-muted">
+                  {' '}
+                  · {String(row.deliveryChannel || row.channel || 'in_app').replace(/_/g, ' ')}
+                </span>
+              </div>
+            ),
+          },
+          {
+            key: 'pushStats',
+            label: 'Push Delivery',
+            render: (row) => {
+              const s = row.pushDelivery || row.pushStats;
+              if (!s) return <span className="text-xs text-ink-muted">—</span>;
+              return (
+                <span className="font-mono text-xs tabular-nums text-ink-secondary">
+                  {formatNumber(s.sent ?? s.successCount ?? 0)} sent
+                  {s.failed || s.failureCount ? ` · ${s.failed ?? s.failureCount} failed` : ''}
+                </span>
+              );
+            },
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            sortable: true,
+            render: (row) => <StatusBadge status={row.status || 'published'} />,
+          },
+          {
+            key: 'createdAt',
+            label: 'Schedule / Sent',
+            sortable: true,
+            render: (row) => (
+              <span className="font-mono text-xs tabular-nums text-ink-secondary">
+                {formatDate(row.startsAt || row.createdAt, true) || '—'}
+              </span>
+            ),
+          },
+          {
+            key: 'actions',
+            label: '',
+            align: 'right',
+            render: (row) =>
+              canManage ? (
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(row)}
+                  aria-label="Delete announcement"
+                  className="btn btn-sm btn-ghost text-danger px-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              ) : null,
+          },
+        ]}
+        data={filtered}
+        loading={loading}
+        searchPlaceholder="Search announcements by headline or message..."
+        toolbarLeft={
+          <div className="segmented-track">
+            {['all', 'published', 'scheduled', 'expired'].map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`segmented-item capitalize ${
+                  statusFilter === st ? 'segmented-item-active' : 'segmented-item-idle'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+        }
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        title="Delete Announcement"
+        message={`Delete "${deleteTarget?.title}"? It will immediately be removed from client apps.`}
+        confirmLabel="Delete"
+        variant="danger"
+        loading={sending}
+      />
     </div>
   );
 }

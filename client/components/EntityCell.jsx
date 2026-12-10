@@ -1,58 +1,82 @@
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { shortId } from '../utils/format';
 
-export function CopyId({ value, className = '' }) {
+export function CopyButton({ value, label = 'Copy ID', className = '' }) {
   const [copied, setCopied] = useState(false);
   if (!value) return null;
 
-  const handleCopy = (e) => {
-    e.stopPropagation();
-    if (navigator.clipboard) navigator.clipboard.writeText(String(value));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async (event) => {
+    event.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(String(value));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard API unavailable in restricted context
+    }
   };
 
   return (
-    <span
-      className={`inline-flex items-center gap-1 font-mono text-[10px] text-zinc-500 max-w-[11rem] ${className}`}
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={copied ? 'Copied' : label}
+      aria-label={copied ? 'Copied' : label}
+      className={`inline-flex items-center justify-center p-1 rounded text-ink-muted hover:text-ink hover:bg-hover transition-colors ${className}`}
     >
-      <span className="truncate" title={String(value)}>
-        {value}
+      {copied ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3" />}
+    </button>
+  );
+}
+
+export function CopyId({ id, prefix, maxLength = 12 }) {
+  if (!id) return <span className="text-ink-muted font-mono text-xs">—</span>;
+  const full = String(id);
+  const display = full.length > maxLength ? shortId(full, maxLength) : full;
+
+  return (
+    <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-secondary tabular-nums max-w-full">
+      {prefix && <span className="text-ink-muted">{prefix}</span>}
+      <span title={full} className="truncate">
+        {display}
       </span>
-      <button
-        type="button"
-        onClick={handleCopy}
-        title="Copy ID"
-        aria-label={`Copy ${value}`}
-        className="shrink-0 text-zinc-600 hover:text-zinc-300 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500/60 rounded"
-      >
-        {copied ? <Check size={10} className="text-emerald-400" /> : <Copy size={10} />}
-      </button>
+      <CopyButton value={full} label={`Copy ${full}`} />
     </span>
   );
 }
 
-/**
- * Name-first table cell: human label as the primary line, contact detail as
- * secondary text, and raw identifiers kept as subtle copyable subtext.
- */
-export default function EntityCell({ title, subtitle, id, ids = [], titleMono = false }) {
-  const idList = [...(id ? [id] : []), ...ids].filter(Boolean);
-  const uniqueIds = idList.filter((v, i) => idList.indexOf(v) === i);
+export default function EntityCell({
+  name,
+  subtitle,
+  id,
+  onClick,
+  meta,
+}) {
+  const titleText = name || subtitle || id || '—';
 
   return (
-    <div className="min-w-0 max-w-[20rem]">
-      <div
-        className={`font-medium text-zinc-200 truncate ${titleMono ? 'font-mono text-[11px] text-zinc-300' : ''}`}
-      >
-        {title || '—'}
+    <div className="min-w-0 flex flex-col gap-0.5">
+      <div className="flex items-center gap-2 min-w-0">
+        {onClick ? (
+          <button
+            type="button"
+            onClick={onClick}
+            className="text-sm font-medium text-ink hover:text-brand transition-colors truncate text-left"
+          >
+            {titleText}
+          </button>
+        ) : (
+          <span className="text-sm font-medium text-ink truncate">{titleText}</span>
+        )}
+        {meta}
       </div>
-      {subtitle && <div className="text-[11px] text-zinc-400 truncate">{subtitle}</div>}
-      {uniqueIds.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-          {uniqueIds.map((value) => (
-            <CopyId key={String(value)} value={value} />
-          ))}
+      {subtitle && subtitle !== titleText && (
+        <span className="text-xs text-ink-secondary truncate">{subtitle}</span>
+      )}
+      {id && (
+        <div className="flex items-center">
+          <CopyId id={id} maxLength={16} />
         </div>
       )}
     </div>

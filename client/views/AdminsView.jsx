@@ -1,281 +1,378 @@
-import React, { useState } from 'react';
-import Modal from '../components/Modal.jsx';
-import { CopyId } from '../components/EntityCell.jsx';
-import { Plus, Edit3, ShieldOff } from 'lucide-react';
-import { formatRoleLabel } from '../utils/rbac.js';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Plus, RefreshCw, ShieldCheck, Edit3, UserX } from 'lucide-react';
+import PageHeader from '../components/PageHeader';
+import MetricCard from '../components/MetricCard';
+import DataTable, { StatusBadge } from '../components/DataTable';
+import EntityCell from '../components/EntityCell';
+import Modal, { ConfirmDialog } from '../components/Modal';
+import { hasPermission } from '../utils/rbac';
+import { formatDate, formatNumber } from '../utils/format';
 
 const ROLES = [
-  { value: 'super_admin', label: 'Super Admin — full access' },
-  { value: 'admin', label: 'Admin — institutes, plans, billing' },
-  { value: 'support', label: 'Support — trials & extensions' },
-  { value: 'read_only', label: 'Read only — view access' },
+  { value: 'super_admin', label: 'Super Admin', desc: 'Full unrestricted platform & admin access' },
+  { value: 'operations_admin', label: 'Operations Admin', desc: 'Institutes, plans, billing, data transfer, support' },
+  { value: 'billing_admin', label: 'Billing Admin', desc: 'Subscriptions, payments, trials, and plans' },
+  { value: 'support_agent', label: 'Support Agent', desc: 'Read-only institutes, support notes, and backups' },
+  { value: 'read_only', label: 'Read-Only Auditor', desc: 'View-only compliance access across console' },
 ];
 
-export default function AdminsView({
-  admins = [],
-  currentUser,
-  onAction,
-  loading,
-  error,
-  successMsg,
-}) {
-  const [modalMode, setModalMode] = useState(null); // 'create' | 'edit' | 'revoke'
-  const [selected, setSelected] = useState(null);
-  const [email, setEmail] = useState('');
-  const [uid, setUid] = useState('');
-  const [name, setName] = useState('');
-  const [role, setRole] = useState('support');
-  const [active, setActive] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [localError, setLocalError] = useState(null);
+export default function AdminsView({ user, csrfToken, onNotify }) {
+  const [admins, setAdmins] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
 
-  const openCreate = () => {
-    setLocalError(null);
-    setSelected(null);
-    setEmail('');
-    setUid('');
-    setName('');
-    setRole('support');
-    setActive(true);
-    setModalMode('create');
+  const [addOpen, setAddOpen] = useState(false);
+  const [addForm, setAddForm] = useState({
+    email: '',
+    uid: '',
+    name: '',
+    role: 'operations_admin',
+  });
+
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState({ name: '', role: 'operations_admin', status: 'active' });
+  const [revokeTarget, setRevokeTarget] = useState(null);
+
+  const canManage = hasPermission(user, 'admins.manage');
+
+  const fetchAdmins = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/admins', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Failed to load administrators');
+      }
+      setAdmins(Array.isArray(data.admins) ? data.admins : []);
+    } catch (err) {
+      onNotify?.(err.message || 'Unable to load administrators', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    fetchAdmins();
+  }, [fetchAdmins]);
+
+  const postAction = async (url, payload, msg) => {
+    setBusy(true);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-csrf-token': csrfToken || '',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ...payload, _csrf: csrfToken }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Operation failed');
+      }
+      onNotify?.(msg || data.message || 'Updated', 'success');
+      await fetchAdmins();
+      return data;
+    } catch (err) {
+      onNotify?.(err.message || 'Request failed', 'error');
+      return null;
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const openEdit = (adm) => {
-    setLocalError(null);
-    setSelected(adm);
-    setEmail(adm.email || '');
-    setUid(adm.uid || '');
-    setName(adm.name || '');
-    setRole(adm.role || 'read_only');
-    setActive(adm.active === true);
-    setModalMode('edit');
-  };
-
-  const openRevoke = (adm) => {
-    setLocalError(null);
-    setSelected(adm);
-    setModalMode('revoke');
-  };
-
-  const closeModal = () => {
-    setModalMode(null);
-    setSelected(null);
-    setLocalError(null);
-    setSubmitting(false);
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setLocalError(null);
-
-    if (modalMode === 'create' && !email.trim() && !uid.trim()) {
-      setLocalError('Provide either an email address or a Firebase UID.');
+  const handleAdd = async (event) => {
+    event.preventDefault();
+    if (!addForm.email.trim() && !addForm.uid.trim()) {
+      onNotify?.('Provide an email address or Firebase UID.', 'warning');
       return;
     }
-
-    setSubmitting(true);
-    try {
-      if (modalMode === 'create') {
-        await onAction('/api/admins', {
-          email: email.trim(),
-          uid: uid.trim(),
-          name: name.trim(),
-          role,
-        });
-      } else if (modalMode === 'edit' && selected) {
-        await onAction(`/api/admins/${encodeURIComponent(selected.uid)}/update`, {
-          name: name.trim(),
-          role,
-          active,
-        });
-      } else if (modalMode === 'revoke' && selected) {
-        await onAction(`/api/admins/${encodeURIComponent(selected.uid)}/revoke`, {});
-      }
-      closeModal();
-    } catch (err) {
-      setLocalError(err.message || 'Operation failed.');
-      setSubmitting(false);
+    const ok = await postAction('/api/admins', addForm, 'Administrator added');
+    if (ok) {
+      setAddOpen(false);
+      setAddForm({ email: '', uid: '', name: '', role: 'operations_admin' });
     }
   };
 
+  const handleEdit = async (event) => {
+    event.preventDefault();
+    if (!editTarget) return;
+    const uid = editTarget.uid || editTarget.id;
+    const ok = await postAction(
+      `/api/admins/${encodeURIComponent(uid)}/update`,
+      editForm,
+      'Administrator role updated'
+    );
+    if (ok) setEditTarget(null);
+  };
+
+  const handleRevoke = async () => {
+    if (!revokeTarget) return;
+    const uid = revokeTarget.uid || revokeTarget.id;
+    const ok = await postAction(
+      `/api/admins/${encodeURIComponent(uid)}/revoke`,
+      {},
+      'Administrator access revoked'
+    );
+    if (ok) setRevokeTarget(null);
+  };
+
+  const activeCount = admins.filter((a) => String(a.status || 'active').toLowerCase() === 'active').length;
+  const superCount = admins.filter((a) => a.role === 'super_admin').length;
+
   return (
-    <div className="space-y-5 max-w-7xl">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-zinc-800/80">
-        <div>
-          <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">Admins</h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Administrator accounts, roles, and access status.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition-colors"
-        >
-          <Plus size={14} />
-          <span>Add admin</span>
-        </button>
+    <div className="space-y-6">
+      <PageHeader
+        title="Administrators & RBAC"
+        description="Manage console access, role-based permissions, and active administrator accounts."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={fetchAdmins}
+              disabled={loading}
+              className="btn btn-md btn-secondary"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setAddOpen(true)}
+                className="btn btn-md btn-primary"
+              >
+                <Plus className="w-4 h-4" />
+                Add Administrator
+              </button>
+            )}
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <MetricCard
+          label="Total Admins"
+          value={formatNumber(admins.length)}
+          icon={ShieldCheck}
+          loading={loading}
+        />
+        <MetricCard label="Active Accounts" value={formatNumber(activeCount)} tone="ok" loading={loading} />
+        <MetricCard label="Super Admins" value={formatNumber(superCount)} tone="brand" loading={loading} />
       </div>
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
-          {error}
-        </div>
-      )}
-      {successMsg && (
-        <div className="p-3 rounded-lg border border-emerald-800/60 bg-emerald-950/40 text-emerald-300 text-xs">
-          {successMsg}
-        </div>
-      )}
+      <DataTable
+        columns={[
+          {
+            key: 'email',
+            label: 'Administrator',
+            sortable: true,
+            render: (row) => {
+              const isSelf =
+                (user?.uid && (row.uid === user.uid || row.id === user.uid)) ||
+                (user?.email && row.email === user.email);
+              return (
+                <EntityCell
+                  name={row.name || row.email || row.uid}
+                  subtitle={row.email}
+                  id={row.uid || row.id}
+                  meta={
+                    isSelf ? (
+                      <span className="text-[11px] font-medium text-brand">(You)</span>
+                    ) : null
+                  }
+                />
+              );
+            },
+          },
+          {
+            key: 'role',
+            label: 'Role',
+            sortable: true,
+            render: (row) => (
+              <span className="text-xs font-medium text-ink capitalize">
+                {String(row.role || 'admin').replace(/_/g, ' ')}
+              </span>
+            ),
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            sortable: true,
+            render: (row) => <StatusBadge status={row.status || 'active'} />,
+          },
+          {
+            key: 'updatedAt',
+            label: 'Last Updated',
+            sortable: true,
+            render: (row) => (
+              <span className="font-mono text-xs tabular-nums text-ink-secondary">
+                {formatDate(row.updatedAt || row.createdAt) || '—'}
+              </span>
+            ),
+          },
+          {
+            key: 'actions',
+            label: '',
+            align: 'right',
+            render: (row) => {
+              const isSelf =
+                (user?.uid && (row.uid === user.uid || row.id === user.uid)) ||
+                (user?.email && row.email === user.email);
+              if (!canManage || isSelf) return null;
+              return (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditTarget(row);
+                      setEditForm({
+                        name: row.name || '',
+                        role: row.role || 'operations_admin',
+                        status: row.status || 'active',
+                      });
+                    }}
+                    className="btn btn-sm btn-secondary"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRevokeTarget(row)}
+                    className="btn btn-sm btn-danger"
+                  >
+                    <UserX className="w-3.5 h-3.5" />
+                    Revoke
+                  </button>
+                </div>
+              );
+            },
+          },
+        ]}
+        data={admins}
+        loading={loading}
+        searchPlaceholder="Search administrators by name, email, or UID..."
+      />
 
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-zinc-800 bg-zinc-950/80 text-zinc-500">
-                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider">Administrator</th>
-                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider">UID</th>
-                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider">Role</th>
-                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider">Status</th>
-                <th className="py-2 px-3.5 text-[11px] font-medium uppercase tracking-wider text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/70">
-              {loading && admins.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-zinc-500">
-                    Loading administrators...
-                  </td>
-                </tr>
-              ) : admins.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-zinc-500">
-                    No administrators found.
-                  </td>
-                </tr>
-              ) : (
-                admins.map((adm) => {
-                  const isSelf = currentUser?.uid && adm.uid === currentUser.uid;
-                  return (
-                    <tr key={adm.uid} className="hover:bg-zinc-800/40 transition-colors">
-                      <td className="py-2 px-3.5 align-middle">
-                        <div className="font-medium text-zinc-200">
-                          {adm.name || adm.email || 'Unnamed Admin'}
-                          {isSelf && (
-                            <span className="ml-2 text-[10px] font-mono text-indigo-400">(You)</span>
-                          )}
-                        </div>
-                        {adm.email && <div className="text-[11px] text-zinc-400">{adm.email}</div>}
-                      </td>
-                      <td className="py-2 px-3.5 align-middle">
-                        <CopyId value={adm.uid} />
-                      </td>
-                      <td className="py-2 px-3.5 align-middle">
-                        <span className="inline-flex px-2 py-0.5 rounded text-[11px] font-medium bg-zinc-800 text-zinc-200 border border-zinc-700">
-                          {formatRoleLabel(adm.role)}
-                        </span>
-                      </td>
-                      <td className="py-2 px-3.5 align-middle">
-                        {adm.active ? (
-                          <span className="inline-flex px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-950/60 text-emerald-400 border border-emerald-800/40">
-                            Active
-                          </span>
-                        ) : (
-                          <span className="inline-flex px-2 py-0.5 rounded text-[11px] font-medium bg-red-950/60 text-red-400 border border-red-800/40">
-                            Revoked
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 px-3.5 align-middle text-right space-x-2">
-                        <button
-                          type="button"
-                          disabled={isSelf}
-                          onClick={() => openEdit(adm)}
-                          title={isSelf ? 'Cannot edit your own role' : 'Edit role & status'}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
-                        >
-                          <Edit3 size={12} />
-                          <span>Edit</span>
-                        </button>
-                        {adm.active && (
-                          <button
-                            type="button"
-                            disabled={isSelf}
-                            onClick={() => openRevoke(adm)}
-                            title={isSelf ? 'Cannot revoke your own access' : 'Revoke access'}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-900/60 bg-red-950/30 text-red-300 hover:bg-red-950/60 disabled:opacity-40"
-                          >
-                            <ShieldOff size={12} />
-                            <span>Revoke</span>
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Create / Edit Modal */}
+      {/* Add Admin Modal */}
       <Modal
-        isOpen={modalMode === 'create' || modalMode === 'edit'}
-        onClose={closeModal}
-        title={modalMode === 'create' ? 'Add admin' : 'Edit admin'}
+        isOpen={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="Add Console Administrator"
+        description="Grant role-based access to an existing Firebase Auth account."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setAddOpen(false)}
+              className="btn btn-md btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleAdd}
+              className="btn btn-md btn-primary"
+            >
+              {busy ? 'Adding...' : 'Grant Access'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-          {localError && (
-            <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">
-              {localError}
-            </div>
-          )}
-
-          {modalMode === 'create' && (
-            <>
-              <div>
-                <label className="block font-medium text-zinc-300 mb-1">Email Address</label>
-                <input
-                  type="email"
-                  placeholder="admin@ryubreed.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-zinc-300 mb-1">
-                  Firebase UID <span className="text-zinc-500">(optional if email exists in Firebase Auth)</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="UID"
-                  value={uid}
-                  onChange={(e) => setUid(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 font-mono text-zinc-200"
-                />
-              </div>
-            </>
-          )}
-
+        <form onSubmit={handleAdd} className="space-y-4">
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Display Name</label>
+            <label className="field-label">Email Address *</label>
             <input
-              type="text"
-              placeholder="Administrator name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-200"
+              type="email"
+              value={addForm.email}
+              onChange={(e) => setAddForm((f) => ({ ...f, email: e.target.value }))}
+              placeholder="ops@ryubreed.com"
+              className="field-input"
             />
           </div>
-
           <div>
-            <label className="block font-medium text-zinc-300 mb-1">Role *</label>
+            <label className="field-label">Display Name</label>
+            <input
+              type="text"
+              value={addForm.name}
+              onChange={(e) => setAddForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="Operations Lead"
+              className="field-input"
+            />
+          </div>
+          <div>
+            <label className="field-label">Firebase UID (optional if email resolves)</label>
+            <input
+              type="text"
+              value={addForm.uid}
+              onChange={(e) => setAddForm((f) => ({ ...f, uid: e.target.value }))}
+              placeholder="Optional UID"
+              className="field-input font-mono text-xs"
+            />
+          </div>
+          <div>
+            <label className="field-label">Assigned Role</label>
             <select
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-200"
+              value={addForm.role}
+              onChange={(e) => setAddForm((f) => ({ ...f, role: e.target.value }))}
+              className="field-select w-full"
+            >
+              {ROLES.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label} — {r.desc}
+                </option>
+              ))}
+            </select>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Admin Modal */}
+      <Modal
+        isOpen={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title="Edit Administrator"
+        description={editTarget?.email || editTarget?.uid || ''}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setEditTarget(null)}
+              className="btn btn-md btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleEdit}
+              className="btn btn-md btn-primary"
+            >
+              {busy ? 'Saving...' : 'Save Role'}
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleEdit} className="space-y-4">
+          <div>
+            <label className="field-label">Display Name</label>
+            <input
+              type="text"
+              value={editForm.name}
+              onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+              className="field-input"
+            />
+          </div>
+          <div>
+            <label className="field-label">Role</label>
+            <select
+              value={editForm.role}
+              onChange={(e) => setEditForm((f) => ({ ...f, role: e.target.value }))}
+              className="field-select w-full"
             >
               {ROLES.map((r) => (
                 <option key={r.value} value={r.value}>
@@ -284,76 +381,30 @@ export default function AdminsView({
               ))}
             </select>
           </div>
-
-          {modalMode === 'edit' && (
-            <label className="flex items-center gap-2 text-zinc-300">
-              <input
-                type="checkbox"
-                checked={active}
-                onChange={(e) => setActive(e.target.checked)}
-              />
-              <span>Active</span>
-            </label>
-          )}
-
-          <div className="flex justify-end gap-2 pt-3 border-t border-zinc-800">
-            <button
-              type="button"
-              onClick={closeModal}
-              className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200"
+          <div>
+            <label className="field-label">Account Status</label>
+            <select
+              value={editForm.status}
+              onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value }))}
+              className="field-select w-full"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
-            >
-              {submitting ? 'Saving...' : modalMode === 'create' ? 'Add admin' : 'Save changes'}
-            </button>
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+            </select>
           </div>
         </form>
       </Modal>
 
-      {/* Revoke Confirmation Modal */}
-      <Modal
-        isOpen={modalMode === 'revoke' && Boolean(selected)}
-        onClose={closeModal}
-        title="Revoke admin access"
-        description="Immediately disables dashboard access and revokes active refresh tokens."
-      >
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-          {localError && (
-            <div className="p-2.5 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300">
-              {localError}
-            </div>
-          )}
-          <p className="text-zinc-300">
-            Revoke administrator access for{' '}
-            <span className="font-mono font-semibold text-zinc-100">
-              {selected?.email || selected?.uid}
-            </span>
-            ?
-          </p>
-          <div className="flex justify-end gap-2 pt-3 border-t border-zinc-800">
-            <button
-              type="button"
-              onClick={closeModal}
-              className="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-200"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium disabled:opacity-50"
-            >
-              {submitting ? 'Revoking...' : 'Confirm Revoke'}
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <ConfirmDialog
+        isOpen={Boolean(revokeTarget)}
+        onClose={() => setRevokeTarget(null)}
+        onConfirm={handleRevoke}
+        title="Revoke Administrator Access"
+        message={`Revoke console access for ${revokeTarget?.email || revokeTarget?.uid}? Active sessions will be invalidated.`}
+        confirmLabel="Revoke Access"
+        variant="danger"
+        loading={busy}
+      />
     </div>
   );
 }
-

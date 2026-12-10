@@ -1,47 +1,140 @@
-import React, { useEffect } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { X, AlertTriangle } from 'lucide-react';
 
-export default function Modal({ isOpen, onClose, title, description, children }) {
+const SIZE_CLASSES = {
+  sm: 'max-w-md',
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
+  '2xl': 'max-w-5xl',
+};
+
+export default function Modal({
+  isOpen,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  size = 'md',
+}) {
+  const panelRef = useRef(null);
+
   useEffect(() => {
-    function handleKeyDown(e) {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
+    if (!isOpen) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        onClose?.();
       }
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start sm:items-center p-4">
-      {/* Backdrop */}
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 console-fade"
+      role="dialog"
+      aria-modal="true"
+      aria-label={typeof title === 'string' ? title : 'Dialog'}
+    >
       <div
+        className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
         onClick={onClose}
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity"
+        aria-hidden="true"
       />
-
-      {/* Modal Dialog Box */}
-      <div className="relative w-full max-w-lg bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl p-6 overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-150">
-        <div className="flex items-start justify-between pb-4 border-b border-zinc-800/80 mb-4">
-          <div>
-            <h3 className="text-base font-semibold text-zinc-100 tracking-tight">{title}</h3>
+      <div
+        ref={panelRef}
+        className={`relative z-10 w-full ${SIZE_CLASSES[size] || SIZE_CLASSES.md} bg-surface border border-line rounded-xl shadow-modal flex flex-col max-h-[88vh] overflow-hidden`}
+      >
+        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-line shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-base font-display font-semibold text-ink leading-snug">
+              {title}
+            </h2>
             {description && (
-              <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{description}</p>
+              <p className="text-xs text-ink-secondary mt-1 leading-relaxed">
+                {description}
+              </p>
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-            aria-label="Close dialog"
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-hover transition-colors shrink-0"
           >
-            <X size={18} />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row">{children}</div>
+        <div className="px-5 py-4 overflow-y-auto flex-1 text-sm text-ink">
+          {children}
+        </div>
+
+        {footer && (
+          <div className="px-5 py-3.5 border-t border-line bg-subtle/50 flex flex-wrap items-center justify-end gap-2 shrink-0">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+export function ConfirmDialog({
+  isOpen,
+  onClose,
+  onConfirm,
+  title = 'Confirm Action',
+  message,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  variant = 'danger',
+  loading = false,
+}) {
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={loading ? undefined : onClose}
+      title={title}
+      size="sm"
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={loading}
+            className="btn btn-md btn-secondary"
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={loading}
+            className={`btn btn-md ${variant === 'danger' ? 'btn-danger-solid' : 'btn-primary'}`}
+          >
+            {loading ? 'Processing...' : confirmLabel}
+          </button>
+        </>
+      }
+    >
+      <div className="flex items-start gap-3">
+        {variant === 'danger' && (
+          <div className="w-9 h-9 rounded-lg bg-danger/10 border border-danger/20 flex items-center justify-center shrink-0 mt-0.5">
+            <AlertTriangle className="w-4 h-4 text-danger" />
+          </div>
+        )}
+        <p className="text-sm text-ink-secondary leading-relaxed">{message}</p>
+      </div>
+    </Modal>
   );
 }

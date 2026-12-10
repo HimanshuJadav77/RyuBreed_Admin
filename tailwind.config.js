@@ -8,39 +8,54 @@ export default {
   theme: {
     extend: {
       colors: {
-        border: "hsl(var(--border, 240 3.7% 15.9%))",
-        background: "hsl(var(--background, 240 10% 3.9%))",
-        foreground: "hsl(var(--foreground, 0 0% 98%))",
-        card: "hsl(var(--card, 240 10% 6%))",
-        zinc: {
-          50: "rgb(var(--zinc-50) / <alpha-value>)",
-          100: "rgb(var(--zinc-100) / <alpha-value>)",
-          200: "rgb(var(--zinc-200) / <alpha-value>)",
-          300: "rgb(var(--zinc-300) / <alpha-value>)",
-          400: "rgb(var(--zinc-400) / <alpha-value>)",
-          500: "rgb(var(--zinc-500) / <alpha-value>)",
-          600: "rgb(var(--zinc-600) / <alpha-value>)",
-          700: "rgb(var(--zinc-700) / <alpha-value>)",
-          800: "rgb(var(--zinc-800) / <alpha-value>)",
-          900: "rgb(var(--zinc-900) / <alpha-value>)",
-          950: "rgb(var(--zinc-950) / <alpha-value>)",
+        canvas: "rgb(var(--bg-canvas) / <alpha-value>)",
+        surface: "rgb(var(--bg-surface) / <alpha-value>)",
+        elevated: "rgb(var(--bg-elevated) / <alpha-value>)",
+        subtle: "rgb(var(--bg-subtle) / <alpha-value>)",
+        hover: "rgb(var(--bg-hover) / <alpha-value>)",
+        line: {
+          DEFAULT: "rgb(var(--border-subtle) / <alpha-value>)",
+          strong: "rgb(var(--border-strong) / <alpha-value>)",
         },
-        accent: {
-          DEFAULT: "#4f46e5",
-          hover: "#4338ca",
-          muted: "rgba(99, 102, 241, 0.15)",
+        ink: {
+          DEFAULT: "rgb(var(--text-primary) / <alpha-value>)",
+          secondary: "rgb(var(--text-secondary) / <alpha-value>)",
+          muted: "rgb(var(--text-muted) / <alpha-value>)",
         },
-        emerald: {
-          DEFAULT: "#10b981",
-          muted: "rgba(16, 185, 129, 0.15)",
-        }
+        brand: {
+          DEFAULT: "rgb(var(--brand-primary) / <alpha-value>)",
+          hover: "rgb(var(--brand-hover) / <alpha-value>)",
+          soft: "rgb(var(--brand-soft) / <alpha-value>)",
+          fg: "rgb(var(--brand-fg) / <alpha-value>)",
+        },
+        ok: {
+          DEFAULT: "rgb(var(--status-ok) / <alpha-value>)",
+          soft: "rgb(var(--status-ok-soft) / <alpha-value>)",
+        },
+        warn: {
+          DEFAULT: "rgb(var(--status-warn) / <alpha-value>)",
+          soft: "rgb(var(--status-warn-soft) / <alpha-value>)",
+        },
+        danger: {
+          DEFAULT: "rgb(var(--status-danger) / <alpha-value>)",
+          soft: "rgb(var(--status-danger-soft) / <alpha-value>)",
+        },
+        info: {
+          DEFAULT: "rgb(var(--status-info) / <alpha-value>)",
+          soft: "rgb(var(--status-info-soft) / <alpha-value>)",
+        },
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
-      }
+        display: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['"DM Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+      },
+      boxShadow: {
+        'panel': '0 1px 2px 0 rgb(0 0 0 / 0.04)',
+        'popover': '0 12px 32px -8px rgb(0 0 0 / 0.28), 0 2px 6px -1px rgb(0 0 0 / 0.12)',
+        'modal': '0 24px 56px -12px rgb(0 0 0 / 0.45), 0 4px 12px -2px rgb(0 0 0 / 0.2)',
+      },
     },
   },
   plugins: [],
-}
-
+};

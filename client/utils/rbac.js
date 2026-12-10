@@ -22,6 +22,35 @@ export const PERMISSIONS = {
   MANAGE_BACKUPS: 'manageBackups',
 };
 
+const PERMISSION_ALIASES = {
+  'dashboard.view': [PERMISSIONS.VIEW_DASHBOARD],
+  'institutes.view': [PERMISSIONS.VIEW_INSTITUTES],
+  'institutes.manage': [PERMISSIONS.MANAGE_INSTITUTES, PERMISSIONS.MANAGE_INSTITUTE_RESTRICTIONS],
+  'institutes.delete': [PERMISSIONS.DELETE_INSTITUTES],
+  'subscriptions.view': [PERMISSIONS.VIEW_SUBSCRIPTIONS],
+  'subscriptions.manage': [
+    PERMISSIONS.ACTIVATE_PLAN,
+    PERMISSIONS.EXTEND_SUBSCRIPTION,
+    PERMISSIONS.REVOKE_SUBSCRIPTION,
+    PERMISSIONS.GRANT_TRIAL,
+  ],
+  'plans.view': [PERMISSIONS.VIEW_PLANS],
+  'plans.manage': [PERMISSIONS.MANAGE_PLANS],
+  'features.view': [PERMISSIONS.VIEW_PLANS, PERMISSIONS.MANAGE_FEATURES],
+  'features.manage': [PERMISSIONS.MANAGE_FEATURES],
+  'app_config.view': [PERMISSIONS.VIEW_DASHBOARD, PERMISSIONS.MANAGE_FEATURES],
+  'app_config.manage': [PERMISSIONS.MANAGE_FEATURES, PERMISSIONS.MANAGE_PLANS],
+  'announcements.view': [PERMISSIONS.VIEW_DASHBOARD, PERMISSIONS.VIEW_INSTITUTES],
+  'announcements.manage': [PERMISSIONS.MANAGE_INSTITUTES, PERMISSIONS.MANAGE_FEATURES],
+  'data_transfer.view': [PERMISSIONS.IMPORT_DATA, PERMISSIONS.EXPORT_DATA],
+  'support.view': [PERMISSIONS.VIEW_SUPPORT],
+  'support.manage': [PERMISSIONS.MANAGE_SUPPORT_NOTES, PERMISSIONS.MANAGE_BACKUPS],
+  'backups.restore': [PERMISSIONS.MANAGE_BACKUPS],
+  'audit.view': [PERMISSIONS.VIEW_AUDIT],
+  'admins.view': [PERMISSIONS.MANAGE_ADMINS],
+  'admins.manage': [PERMISSIONS.MANAGE_ADMINS],
+};
+
 export function isSuperAdmin(user) {
   if (!user) return false;
   return user.role === 'super_admin' || user.isSuperAdmin === true;
@@ -31,7 +60,28 @@ export function hasPermission(user, permission) {
   if (!user) return false;
   if (isSuperAdmin(user)) return true;
   if (!permission) return false;
-  return Array.isArray(user.permissions) && user.permissions.includes(permission);
+  const userPerms = Array.isArray(user.permissions) ? user.permissions : [];
+  if (userPerms.includes(permission)) return true;
+  const mapped = PERMISSION_ALIASES[permission];
+  if (mapped) {
+    return mapped.some((key) => userPerms.includes(key));
+  }
+  return false;
+}
+
+export function getDefaultTab(user) {
+  const candidates = [
+    ['dashboard', 'dashboard.view'],
+    ['institutes', 'institutes.view'],
+    ['subscriptions', 'subscriptions.view'],
+    ['plans', 'plans.view'],
+    ['support', 'support.view'],
+    ['audit', 'audit.view'],
+  ];
+  for (const [tab, perm] of candidates) {
+    if (hasPermission(user, perm)) return tab;
+  }
+  return 'dashboard';
 }
 
 export function formatRoleLabel(userOrRole) {
@@ -42,9 +92,14 @@ export function formatRoleLabel(userOrRole) {
   switch ((userOrRole || '').toLowerCase()) {
     case 'super_admin':
       return 'Super Admin';
+    case 'operations_admin':
+      return 'Operations Admin';
+    case 'billing_admin':
+      return 'Billing Admin';
     case 'admin':
       return 'Admin';
     case 'support':
+    case 'support_agent':
       return 'Support';
     case 'read_only':
       return 'Read Only';
@@ -52,4 +107,3 @@ export function formatRoleLabel(userOrRole) {
       return 'Admin';
   }
 }
-

@@ -1,536 +1,299 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ChevronDown,
-  ChevronRight,
-  Layers,
-  Phone,
-  RefreshCw,
-  Search,
-  UserCheck,
-  Users,
-} from 'lucide-react';
-import { StatusBadge } from './DataTable.jsx';
+import React, { useEffect, useMemo, useState } from 'react';
+import { RefreshCw, Search, Layers, Users, X } from 'lucide-react';
+import { StatusBadge } from './DataTable';
 
-function formatCurrency(val) {
-  const num = Number(val);
-  if (!Number.isFinite(num)) return '₹0';
-  return `₹${num.toLocaleString('en-IN')}`;
-}
-
-function formatAnyValue(val) {
-  if (val === null || val === undefined || val === '') return '—';
-  if (typeof val === 'boolean') return val ? 'Yes' : 'No';
-  if (typeof val === 'object') {
-    if (typeof val._seconds === 'number') {
-      return new Date(val._seconds * 1000).toLocaleString();
-    }
-    try {
-      return JSON.stringify(val);
-    } catch {
-      return String(val);
-    }
-  }
-  return String(val);
-}
-
-export default function InstituteBatchesStudentsSection({ institute }) {
-  const instId = institute ? institute.id || institute._id || '' : '';
+export default function InstituteBatchesStudentsSection({ instituteId }) {
   const [batches, setBatches] = useState([]);
   const [students, setStudents] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [selectedBatchId, setSelectedBatchId] = useState('all');
+  const [search, setSearch] = useState('');
 
-  const [viewMode, setViewMode] = useState('batches'); // 'batches' | 'students'
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedBatchFilter, setSelectedBatchFilter] = useState('all');
-  const [expandedBatches, setExpandedBatches] = useState({});
-  const [expandedStudentId, setExpandedStudentId] = useState(null);
-
-  const loadData = useCallback(async () => {
-    if (!instId) return;
+  const fetchData = async () => {
+    if (!instituteId) return;
     setLoading(true);
     setError(null);
     try {
-      const [batchesRes, studentsRes] = await Promise.all([
-        fetch(`/api/institutes/${encodeURIComponent(instId)}/data/batches`, {
-          headers: { Accept: 'application/json' },
-        }),
-        fetch(`/api/institutes/${encodeURIComponent(instId)}/data/students`, {
-          headers: { Accept: 'application/json' },
-        }),
+      const [batchRes, studentRes] = await Promise.all([
+        fetch(`/api/institutes/${encodeURIComponent(instituteId)}/data/batches`),
+        fetch(`/api/institutes/${encodeURIComponent(instituteId)}/data/students`),
       ]);
-
-      const [batchesJson, studentsJson] = await Promise.all([
-        batchesRes.json(),
-        studentsRes.json(),
-      ]);
-
-      if (!batchesRes.ok || batchesJson.success === false) {
-        throw new Error(batchesJson.error || 'Failed to load batches.');
+      const batchJson = await batchRes.json();
+      const studentJson = await studentRes.json();
+      if (!batchRes.ok || batchJson.success === false) {
+        throw new Error(batchJson.error || 'Failed to load batches');
       }
-      if (!studentsRes.ok || studentsJson.success === false) {
-        throw new Error(studentsJson.error || 'Failed to load students.');
+      if (!studentRes.ok || studentJson.success === false) {
+        throw new Error(studentJson.error || 'Failed to load students');
       }
-
-      const loadedBatches = Array.isArray(batchesJson.records) ? batchesJson.records : [];
-      const loadedStudents = Array.isArray(studentsJson.records) ? studentsJson.records : [];
-      setBatches(loadedBatches);
-      setStudents(loadedStudents);
-
-      if (loadedBatches.length > 0 && loadedBatches.length <= 8) {
-        const nextExpanded = {};
-        for (const b of loadedBatches) {
-          nextExpanded[b.id || b.name] = true;
-        }
-        setExpandedBatches(nextExpanded);
-      }
+      setBatches(Array.isArray(batchJson.records) ? batchJson.records : []);
+      setStudents(Array.isArray(studentJson.records) ? studentJson.records : []);
     } catch (err) {
-      setError(err.message || 'Could not load students and batches.');
+      setError(err.message || 'Unable to load batches and students');
     } finally {
       setLoading(false);
     }
-  }, [instId]);
+  };
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    setSelectedBatchId('all');
+    setSearch('');
+    fetchData();
+  }, [instituteId]);
 
-  const batchByNameLower = useMemo(() => {
+  const batchMap = useMemo(() => {
     const map = new Map();
-    for (const b of batches) {
-      if (b.name) map.set(String(b.name).trim().toLowerCase(), b);
+    for (const batch of batches) {
+      map.set(String(batch.id || batch.batchId), batch);
     }
     return map;
   }, [batches]);
 
-  const studentsByBatchKey = useMemo(() => {
-    const map = new Map();
+  const studentCounts = useMemo(() => {
+    const counts = new Map();
     for (const s of students) {
-      const key = String(s.batch || '').trim().toLowerCase() || '__unassigned__';
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(s);
+      const ids = Array.isArray(s.batchIds)
+        ? s.batchIds
+        : s.batchId
+        ? [s.batchId]
+        : [];
+      for (const bId of ids) {
+        const key = String(bId);
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
     }
-    return map;
+    return counts;
   }, [students]);
 
   const filteredStudents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = search.trim().toLowerCase();
     return students.filter((s) => {
-      const batchName = String(s.batch || '').trim();
-      if (selectedBatchFilter !== 'all') {
-        if (selectedBatchFilter === '__unassigned__') {
-          if (batchName) return false;
-        } else if (batchName.toLowerCase() !== selectedBatchFilter.toLowerCase()) {
-          return false;
-        }
+      if (selectedBatchId !== 'all') {
+        const ids = Array.isArray(s.batchIds)
+          ? s.batchIds.map(String)
+          : s.batchId
+          ? [String(s.batchId)]
+          : [];
+        if (!ids.includes(String(selectedBatchId))) return false;
       }
       if (!q) return true;
-      const hay = [
+      const haystack = [
         s.name,
-        s.studentId,
-        s.rollNo,
-        s.batch,
+        s.fullName,
+        s.email,
         s.phone,
-        s.parentName,
-        s.parentPhone,
-        s.status,
+        s.rollNumber,
+        s.studentId,
+        s.id,
       ]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
-      return hay.includes(q);
+      return haystack.includes(q);
     });
-  }, [students, searchQuery, selectedBatchFilter]);
+  }, [students, selectedBatchId, search]);
 
-  const filteredBatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return batches;
-    return batches.filter((b) => {
-      const bKey = String(b.name || '').trim().toLowerCase();
-      const bStudents = studentsByBatchKey.get(bKey) || [];
-      const batchMatch = [b.name, b.subject, b.teacher, b.room, b.time]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-        .includes(q);
-      const studentMatch = bStudents.some((s) =>
-        [s.name, s.studentId, s.rollNo, s.phone, s.parentName, s.parentPhone]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-          .includes(q)
-      );
-      return batchMatch || studentMatch;
-    });
-  }, [batches, studentsByBatchKey, searchQuery]);
-
-  const unassignedStudents = useMemo(() => {
-    return students.filter((s) => {
-      const bKey = String(s.batch || '').trim().toLowerCase();
-      return !bKey || !batchByNameLower.has(bKey);
-    });
-  }, [students, batchByNameLower]);
-
-  const toggleBatch = (key) => {
-    setExpandedBatches((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  const renderStudentDetailPanel = (s, matchedBatch) => (
-    <div className="mt-2 pt-2 border-t border-zinc-800/80 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 text-[11px] bg-zinc-950/60 p-3 rounded-lg">
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Record ID</span>
-        <span className="font-mono text-zinc-300 break-all">{s.id || '—'}</span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Student Code</span>
-        <span className="font-mono text-zinc-200">{s.studentId || '—'}</span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Roll No</span>
-        <span className="font-mono text-zinc-200">{s.rollNo || '—'}</span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Batch</span>
-        <span className="text-indigo-300 font-medium">
-          {s.batch || 'Unassigned'}
-          {matchedBatch?.subject ? ` (${matchedBatch.subject})` : ''}
-        </span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Student Phone</span>
-        <span className="text-zinc-200">{s.phone || '—'}</span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Parent / Guardian</span>
-        <span className="text-zinc-200">{s.parentName || '—'}</span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Parent Phone</span>
-        <span className="text-zinc-200">{s.parentPhone || '—'}</span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Attendance</span>
-        <span className="text-zinc-200">
-          {s.attendancePct !== undefined && s.attendancePct !== null ? `${s.attendancePct}%` : '—'}
-          {s.attendanceToday ? ` • Today: ${s.attendanceToday}` : ''}
-        </span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Fee Paid</span>
-        <span className="text-emerald-400 font-medium">{formatCurrency(s.feePaid)}</span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Fee Due</span>
-        <span className={Number(s.feeDue) > 0 ? 'text-amber-400 font-medium' : 'text-zinc-300'}>
-          {formatCurrency(s.feeDue)}
-        </span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Recent Rank</span>
-        <span className="text-zinc-200">{formatAnyValue(s.recentRank)}</span>
-      </div>
-      <div>
-        <span className="text-zinc-500 block text-[10px]">Last Synced / Modified</span>
-        <span className="text-zinc-400">
-          {s.syncedAt
-            ? formatAnyValue(s.syncedAt)
-            : s.lastModified
-              ? new Date(Number(s.lastModified)).toLocaleString()
-              : '—'}
-        </span>
-      </div>
-    </div>
-  );
-
-  const renderStudentsTable = (rows, showBatchCol = true) => {
-    if (rows.length === 0) {
-      return (
-        <div className="p-4 text-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-lg">
-          No students match the current filter.
-        </div>
-      );
-    }
-
+  if (error) {
     return (
-      <div className="overflow-x-auto border border-zinc-800 rounded-lg">
-        <table className="w-full text-left border-collapse text-xs">
-          <thead className="bg-zinc-950/80 text-zinc-400 text-[10px] uppercase tracking-wider font-mono border-b border-zinc-800">
-            <tr>
-              <th className="py-2 px-3">Student</th>
-              <th className="py-2 px-3">Roll / Code</th>
-              {showBatchCol && <th className="py-2 px-3">Batch</th>}
-              <th className="py-2 px-3">Contact & Parent</th>
-              <th className="py-2 px-3">Attendance</th>
-              <th className="py-2 px-3">Fees (Paid / Due)</th>
-              <th className="py-2 px-3">Status</th>
-              <th className="py-2 px-3 text-right">Details</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-800/70 bg-zinc-950/30">
-            {rows.map((s) => {
-              const matchedBatch = batchByNameLower.get(String(s.batch || '').trim().toLowerCase());
-              const isExpanded = expandedStudentId === s.id;
-              return (
-                <React.Fragment key={s.id}>
-                  <tr className="hover:bg-zinc-900/60 transition-colors">
-                    <td className="py-2.5 px-3">
-                      <div className="font-medium text-zinc-100">{s.name || 'Unnamed'}</div>
-                      {s.recentRank !== undefined && s.recentRank !== null && s.recentRank !== '' && (
-                        <div className="text-[10px] text-zinc-500">Rank: {s.recentRank}</div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-zinc-300">
-                      <div>Roll: {s.rollNo || '—'}</div>
-                      <div className="text-[10px] text-zinc-500">{s.studentId || s.id}</div>
-                    </td>
-                    {showBatchCol && (
-                      <td className="py-2.5 px-3">
-                        {s.batch ? (
-                          <div>
-                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[11px] font-medium">
-                              {s.batch}
-                            </span>
-                            {matchedBatch && (
-                              <div className="text-[10px] text-zinc-500 mt-0.5">
-                                {[matchedBatch.subject, matchedBatch.time].filter(Boolean).join(' • ')}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-zinc-500">Unassigned</span>
-                        )}
-                      </td>
-                    )}
-                    <td className="py-2.5 px-3 text-[11px]">
-                      <div className="text-zinc-200 flex items-center gap-1">
-                        <Phone size={11} className="text-zinc-500" /> {s.phone || '—'}
-                      </div>
-                      <div className="text-[10px] text-zinc-400">
-                        Parent: {s.parentName || '—'} {s.parentPhone ? `(${s.parentPhone})` : ''}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 text-[11px]">
-                      <div className="text-zinc-200 font-medium">
-                        {s.attendancePct !== undefined && s.attendancePct !== null
-                          ? `${s.attendancePct}%`
-                          : '—'}
-                      </div>
-                      {s.attendanceToday && (
-                        <div className="text-[10px] text-zinc-500">Today: {s.attendanceToday}</div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-[11px]">
-                      <div className="text-emerald-400">Paid: {formatCurrency(s.feePaid)}</div>
-                      <div className={Number(s.feeDue) > 0 ? 'text-amber-400' : 'text-zinc-500'}>
-                        Due: {formatCurrency(s.feeDue)}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <StatusBadge status={s.status || 'active'}>{s.status || 'active'}</StatusBadge>
-                    </td>
-                    <td className="py-2.5 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedStudentId(isExpanded ? null : s.id)}
-                        className="px-2 py-1 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-[11px] text-zinc-300"
-                      >
-                        {isExpanded ? 'Hide' : 'All details'}
-                      </button>
-                    </td>
-                  </tr>
-                  {isExpanded && (
-                    <tr>
-                      <td colSpan={showBatchCol ? 8 : 7} className="p-2 bg-zinc-900/40">
-                        {renderStudentDetailPanel(s, matchedBatch)}
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="panel p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-danger/30">
+        <div>
+          <p className="text-sm font-medium text-danger">Failed to load roster</p>
+          <p className="text-xs text-ink-secondary mt-0.5">{error}</p>
+        </div>
+        <button type="button" onClick={fetchData} className="btn btn-sm btn-secondary">
+          <RefreshCw className="w-3.5 h-3.5" />
+          Retry
+        </button>
       </div>
     );
-  };
+  }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-lg border border-zinc-800 bg-zinc-950/60">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Left: Batches Filter Rail */}
+      <div className="lg:col-span-4 panel overflow-hidden flex flex-col">
+        <div className="px-4 py-3 border-b border-line flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-ink-muted" />
+            <h3 className="text-sm font-semibold text-ink">Batches</h3>
+            <span className="text-xs font-mono text-ink-muted tabular-nums">({batches.length})</span>
+          </div>
           <button
             type="button"
-            onClick={() => setViewMode('batches')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-              viewMode === 'batches'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
-            }`}
+            onClick={fetchData}
+            disabled={loading}
+            className="btn btn-sm btn-ghost px-2"
+            title="Refresh roster"
           >
-            <Layers size={13} />
-            Batches & Students ({batches.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('students')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-              viewMode === 'students'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
-            }`}
-          >
-            <Users size={13} />
-            All Students ({students.length})
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 sm:w-56">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search batch, student, roll, phone..."
-              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 placeholder:text-zinc-500"
-            />
-          </div>
-
-          {viewMode === 'students' && (
-            <select
-              value={selectedBatchFilter}
-              onChange={(e) => setSelectedBatchFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-200"
-            >
-              <option value="all">All Batches</option>
-              {batches.map((b) => (
-                <option key={b.id || b.name} value={b.name}>
-                  {b.name}
-                </option>
-              ))}
-              {unassignedStudents.length > 0 && (
-                <option value="__unassigned__">Unassigned / Other</option>
-              )}
-            </select>
-          )}
-
+        <div className="divide-y divide-line max-h-[480px] overflow-y-auto">
           <button
             type="button"
-            onClick={loadData}
-            disabled={loading}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-300 disabled:opacity-50"
+            onClick={() => setSelectedBatchId('all')}
+            className={`w-full px-4 py-3 text-left flex items-center justify-between gap-2 transition-colors ${
+              selectedBatchId === 'all' ? 'bg-brand/10 text-brand' : 'hover:bg-hover text-ink'
+            }`}
           >
-            <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
-            Refresh
+            <span className="text-sm font-medium">All Students</span>
+            <span className="text-xs font-mono tabular-nums text-ink-secondary">
+              {students.length}
+            </span>
           </button>
+
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="px-4 py-3 space-y-2">
+                <div className="h-3.5 w-36 bg-subtle rounded animate-pulse" />
+                <div className="h-3 w-20 bg-subtle rounded animate-pulse" />
+              </div>
+            ))
+          ) : batches.length === 0 ? (
+            <div className="px-4 py-8 text-center text-xs text-ink-muted">
+              No batches configured for this institute.
+            </div>
+          ) : (
+            batches.map((batch) => {
+              const id = String(batch.id || batch.batchId);
+              const isSelected = selectedBatchId === id;
+              const count = studentCounts.get(id) ?? batch.studentCount ?? 0;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSelectedBatchId(id)}
+                  className={`w-full px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors ${
+                    isSelected ? 'bg-brand/10' : 'hover:bg-hover'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p
+                      className={`text-sm font-medium truncate ${
+                        isSelected ? 'text-brand' : 'text-ink'
+                      }`}
+                    >
+                      {batch.name || batch.title || id}
+                    </p>
+                    <p className="text-xs text-ink-muted truncate mt-0.5">
+                      {batch.subject || batch.course || batch.schedule || id}
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-ink-secondary shrink-0">
+                    {count}
+                  </span>
+                </button>
+              );
+            })
+          )}
         </div>
       </div>
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-800/60 bg-red-950/40 text-red-300 text-xs">
-          {error}
-        </div>
-      )}
+      {/* Right: Students Directory */}
+      <div className="lg:col-span-8 panel overflow-hidden flex flex-col">
+        <div className="px-4 py-3 border-b border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-ink-muted" />
+            <h3 className="text-sm font-semibold text-ink">
+              {selectedBatchId === 'all'
+                ? 'All Students'
+                : batchMap.get(selectedBatchId)?.name || 'Batch Students'}
+            </h3>
+            <span className="text-xs font-mono text-ink-muted tabular-nums">
+              ({filteredStudents.length})
+            </span>
+          </div>
 
-      {loading ? (
-        <div className="p-8 text-center text-xs text-zinc-400">
-          Loading batches and students...
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, phone, roll..."
+              className="w-full bg-elevated border border-line rounded-lg pl-8 pr-7 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
-      ) : viewMode === 'batches' ? (
-        <div className="space-y-3">
-          {filteredBatches.length === 0 && unassignedStudents.length === 0 ? (
-            <div className="p-6 text-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-lg">
-              No batches found for this institute.
-            </div>
-          ) : (
-            <>
-              {filteredBatches.map((batch) => {
-                const batchKey = batch.id || batch.name;
-                const isExpanded = Boolean(expandedBatches[batchKey]);
-                const batchStudents =
-                  studentsByBatchKey.get(String(batch.name || '').trim().toLowerCase()) || [];
-                const q = searchQuery.trim().toLowerCase();
-                const visibleStudents = q
-                  ? batchStudents.filter((s) =>
-                      [s.name, s.studentId, s.rollNo, s.phone, s.parentName, s.parentPhone, batch.name]
-                        .filter(Boolean)
-                        .join(' ')
-                        .toLowerCase()
-                        .includes(q)
-                    )
-                  : batchStudents;
 
-                return (
-                  <div
-                    key={batchKey}
-                    className="rounded-lg border border-zinc-800 bg-zinc-950/60 overflow-hidden"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleBatch(batchKey)}
-                      className="w-full flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-900/60 transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {isExpanded ? (
-                          <ChevronDown size={15} className="text-zinc-400 shrink-0" />
-                        ) : (
-                          <ChevronRight size={15} className="text-zinc-400 shrink-0" />
+        <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
+          <table className="w-full text-left border-collapse">
+            <thead className="sticky top-0 bg-subtle border-b border-line">
+              <tr>
+                <th className="px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                  Student
+                </th>
+                <th className="px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                  Contact
+                </th>
+                <th className="px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                  Batch
+                </th>
+                <th className="px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                  Status
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {loading ? (
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={i}>
+                    <td className="px-4 py-3"><div className="h-3.5 w-32 bg-subtle rounded animate-pulse" /></td>
+                    <td className="px-4 py-3"><div className="h-3.5 w-28 bg-subtle rounded animate-pulse" /></td>
+                    <td className="px-4 py-3"><div className="h-3.5 w-24 bg-subtle rounded animate-pulse" /></td>
+                    <td className="px-4 py-3"><div className="h-3.5 w-16 bg-subtle rounded animate-pulse" /></td>
+                  </tr>
+                ))
+              ) : filteredStudents.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-4 py-10 text-center text-xs text-ink-muted">
+                    No students match the current filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredStudents.map((student, idx) => {
+                  const batchId = student.batchId || (Array.isArray(student.batchIds) ? student.batchIds[0] : null);
+                  const batchName = batchId ? batchMap.get(String(batchId))?.name || batchId : 'Unassigned';
+                  return (
+                    <tr key={student.id || idx} className="hover:bg-hover/60">
+                      <td className="px-4 py-2.5">
+                        <p className="text-sm font-medium text-ink">
+                          {student.name || student.fullName || 'Unnamed Student'}
+                        </p>
+                        {(student.rollNumber || student.studentId) && (
+                          <p className="text-[11px] font-mono text-ink-muted tabular-nums">
+                            {student.rollNumber || student.studentId}
+                          </p>
                         )}
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-semibold text-sm text-zinc-100">{batch.name}</span>
-                            {batch.subject && (
-                              <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[10px]">
-                                {batch.subject}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-zinc-400 mt-0.5">
-                            {[
-                              batch.time && `Time: ${batch.time}`,
-                              batch.room && `Room: ${batch.room}`,
-                              batch.teacher && `Teacher: ${batch.teacher}`,
-                            ]
-                              .filter(Boolean)
-                              .join(' • ') || 'No schedule details'}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[11px] font-medium">
-                          <UserCheck size={12} />
-                          {batchStudents.length} student{batchStudents.length === 1 ? '' : 's'}
-                          {batch.capacity ? ` / ${batch.capacity}` : ''}
-                        </span>
-                      </div>
-                    </button>
-
-                    {isExpanded && (
-                      <div className="px-4 pb-4 pt-1 border-t border-zinc-800/70">
-                        {renderStudentsTable(visibleStudents, true)}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              {unassignedStudents.length > 0 && (
-                <div className="rounded-lg border border-amber-900/40 bg-zinc-950/60 overflow-hidden">
-                  <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-amber-300">
-                      Students with Unmatched / Unassigned Batch ({unassignedStudents.length})
-                    </span>
-                  </div>
-                  <div className="p-3">{renderStudentsTable(unassignedStudents, true)}</div>
-                </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-xs text-ink-secondary">
+                        <p>{student.phone || student.mobile || '—'}</p>
+                        {student.email && <p className="text-ink-muted">{student.email}</p>}
+                      </td>
+                      <td className="px-4 py-2.5 text-xs text-ink-secondary">{batchName}</td>
+                      <td className="px-4 py-2.5">
+                        <StatusBadge status={student.status || 'active'} />
+                      </td>
+                    </tr>
+                  );
+                })
               )}
-            </>
-          )}
+            </tbody>
+          </table>
         </div>
-      ) : (
-        renderStudentsTable(filteredStudents, true)
-      )}
+      </div>
     </div>
   );
 }
