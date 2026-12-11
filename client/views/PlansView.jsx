@@ -48,7 +48,7 @@ function createEmptyPlan() {
     maxStudents: 250,
     maxStaff: 20,
     maxBatches: 25,
-    maxStorageMb: 1024,
+    dailyBackupRestoreLimit: 3,
     unlimitedStudents: false,
     unlimitedStaff: false,
     unlimitedBatches: false,
@@ -104,7 +104,9 @@ function hydratePlanForm(plan) {
     maxStudents: maxStudents === -1 ? 0 : Number(maxStudents),
     maxStaff: maxStaff === -1 ? 0 : Number(maxStaff),
     maxBatches: maxBatches === -1 ? 0 : Number(maxBatches),
-    maxStorageMb: Number(limits.maxStorageMb ?? plan.maxStorageMb ?? 1024),
+    dailyBackupRestoreLimit: Number(
+      limits.dailyBackupRestoreLimit ?? plan.dailyBackupRestoreLimit ?? 3
+    ),
     unlimitedStudents: maxStudents === -1 || maxStudents === null,
     unlimitedStaff: maxStaff === -1 || maxStaff === null,
     unlimitedBatches: maxBatches === -1 || maxBatches === null,
@@ -218,7 +220,7 @@ export default function PlansView({ user, csrfToken, onNotify }) {
         maxStudents: form.unlimitedStudents ? -1 : Number(form.maxStudents) || 0,
         maxStaff: form.unlimitedStaff ? -1 : Number(form.maxStaff) || 0,
         maxBatches: form.unlimitedBatches ? -1 : Number(form.maxBatches) || 0,
-        maxStorageMb: Number(form.maxStorageMb) || 1024,
+        dailyBackupRestoreLimit: Number(form.dailyBackupRestoreLimit ?? 3),
       },
       screens: form.screens,
       features: form.features,
@@ -443,12 +445,14 @@ export default function PlansView({ user, csrfToken, onNotify }) {
                   </div>
                 ))}
                 <div className="p-3 rounded-lg bg-elevated border border-line space-y-2">
-                  <label className="text-xs font-medium text-ink block">Storage Limit (MB)</label>
+                  <label className="text-xs font-medium text-ink block">
+                    Daily Backup Limit <span className="text-ink-3 font-normal">(-1 = unlimited)</span>
+                  </label>
                   <input
                     type="number"
-                    min={100}
-                    value={form.maxStorageMb}
-                    onChange={(e) => setForm((f) => ({ ...f, maxStorageMb: e.target.value }))}
+                    min={-1}
+                    value={form.dailyBackupRestoreLimit}
+                    onChange={(e) => setForm((f) => ({ ...f, dailyBackupRestoreLimit: e.target.value }))}
                     className="field-input font-mono tabular-nums py-1.5 text-xs"
                   />
                 </div>
