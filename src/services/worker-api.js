@@ -64,6 +64,15 @@ export class WorkerApiClient {
     return this.callWorker('/health');
   }
 
+  async checkHealth() {
+    try {
+      const health = await this.getHealth();
+      return health && health.status !== 'down' && health.status !== 'unavailable';
+    } catch {
+      return false;
+    }
+  }
+
   async getAnalytics(token) {
     return this.callWorker('/admin/analytics', 'GET', null, token);
   }
