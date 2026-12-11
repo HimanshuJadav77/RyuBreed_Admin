@@ -107,7 +107,10 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
           'x-csrf-token': csrfToken || '',
         },
         credentials: 'same-origin',
-        body: JSON.stringify(buildPayload()),
+        body: JSON.stringify({
+          ...buildPayload(),
+          status: form.sendMode === 'scheduled' ? 'scheduled' : 'published',
+        }),
       });
       const data = await res.json();
       if (!res.ok || data.success === false) {
@@ -142,7 +145,10 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
           'x-csrf-token': csrfToken || '',
         },
         credentials: 'same-origin',
-        body: JSON.stringify(buildPayload()),
+        body: JSON.stringify({
+          ...buildPayload(),
+          status: form.sendMode === 'scheduled' ? 'scheduled' : 'published',
+        }),
       });
       const data = await res.json();
       if (!res.ok || data.success === false) {
