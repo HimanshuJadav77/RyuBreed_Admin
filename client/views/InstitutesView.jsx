@@ -724,13 +724,13 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                 ) : (
                   (features.length > 0
                     ? features.map((f) => {
-                        const key = f.key || f.id;
+                        const key = f.feature_id || f.key || f.id || '';
                         const entry = restrictionsMap[key];
                         const isBlocked =
                           entry === false || entry?.allowed === false || entry?.restricted === true;
                         return {
                           key,
-                          name: f.name || key,
+                          name: f.feature_name || f.name || key,
                           allowed: !isBlocked,
                           reason: entry?.reason || '',
                         };
