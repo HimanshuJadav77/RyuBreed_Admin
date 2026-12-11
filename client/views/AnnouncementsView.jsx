@@ -4,6 +4,7 @@ import {
   RefreshCw,
   Send,
   Trash2,
+  Edit3,
   Users,
   Bell,
   Smartphone,
@@ -39,6 +40,7 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
   const [statusFilter, setStatusFilter] = useState('all');
 
   const [composing, setComposing] = useState(false);
+  const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [previewResult, setPreviewResult] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -80,6 +82,7 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
   }, [fetchData]);
 
   const buildPayload = () => ({
+    id: editingId || undefined,
     title: form.title.trim(),
     message: form.message.trim(),
     body: form.message.trim(),
@@ -647,14 +650,41 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
             align: 'right',
             render: (row) =>
               canManage ? (
-                <button
-                  type="button"
-                  onClick={() => setDeleteTarget(row)}
-                  aria-label="Delete announcement"
-                  className="btn btn-sm btn-ghost text-danger px-2"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(row.id || null);
+                      setForm({
+                        ...EMPTY_FORM,
+                        title: row.title || '',
+                        message: row.message || '',
+                        priority: row.type || row.priority || 'info',
+                        channel: row.deliveryChannel || row.channel || 'both',
+                        audienceType: row.audienceType || row.targetType || 'all',
+                        targetPlanId: row.targetPlanId || '',
+                        targetInstituteIds: Array.isArray(row.targetInstituteIds) ? row.targetInstituteIds : [],
+                        sendMode: row.sendMode || 'immediate',
+                        startsAt: row.startsAt ? String(row.startsAt).slice(0, 16) : '',
+                        endsAt: row.endsAt ? String(row.endsAt).slice(0, 16) : '',
+                        actionUrl: row.actionUrl || '',
+                      });
+                      setComposing(true);
+                    }}
+                    aria-label="Edit announcement"
+                    className="btn btn-sm btn-ghost px-2"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(row)}
+                    aria-label="Delete announcement"
+                    className="btn btn-sm btn-ghost text-danger px-2"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               ) : null,
           },
         ]}
