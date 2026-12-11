@@ -161,20 +161,23 @@ export async function requireAdminSession(req, res, next) {
     return next();
   }
 
-  // Verified Firebase-authenticated session without a restrictive admin_users override
-  const fallbackRole = req.session.adminUser.role || 'super_admin';
-  const fallbackIsSuper =
-    typeof req.session.adminUser.isSuperAdmin === 'boolean'
-      ? req.session.adminUser.isSuperAdmin
-      : fallbackRole === 'super_admin';
-  req.session.adminUser = {
-    ...req.session.adminUser,
-    role: fallbackRole,
-    isSuperAdmin: fallbackIsSuper,
-    permissions:
-      Array.isArray(req.session.adminUser.permissions) && req.session.adminUser.permissions.length > 0
-        ? req.session.adminUser.permissions
-        : resolvePermissionsForRole(fallbackRole, null, { isSuperAdmin: fallbackIsSuper }),
+  // Not authorized and not revoked -> deny access with 403
+  const renderAccessDenied = () => {
+    if (
+      req.xhr ||
+      req.headers?.accept?.includes('application/json') ||
+      req.baseUrl?.startsWith('/api') ||
+      req.path?.startsWith('/api')
+    ) {
+      return res.status(403).json({ error: 'Access denied: Administrator authorization failed.' });
+    }
+    res.status(403).render('login', {
+      error: 'Access denied: Administrator authorization failed.',
+    });
   };
-  return next();
+
+  if (typeof req.session.destroy === 'function') {
+    return req.session.destroy(renderAccessDenied);
+  }
+  return renderAccessDenied();
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Search, Layers, Users, X } from 'lucide-react';
 import { StatusBadge } from './DataTable';
+import DetailsDialog from './DetailsDialog';
 
 export default function InstituteBatchesStudentsSection({ instituteId }) {
   const [batches, setBatches] = useState([]);
@@ -9,6 +10,58 @@ export default function InstituteBatchesStudentsSection({ instituteId }) {
   const [error, setError] = useState(null);
   const [selectedBatchId, setSelectedBatchId] = useState('all');
   const [search, setSearch] = useState('');
+  const [showStudentDetails, setShowStudentDetails] = useState(false);
+  const [currentStudent, setCurrentStudent] = useState(null);
+  const studentDetails = showStudentDetails ? (
+    <DetailsDialog
+      isOpen={showStudentDetails}
+      onClose={() => setShowStudentDetails(false)}
+      title="Student Details"
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4">
+        <div>
+          <span className="text-ink-muted block text-xs">Name</span>
+          <p className="font-medium text-ink mt-0.5">{currentStudent?.name}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Student ID</span>
+          <p className="font-mono text-ink mt-0.5">{currentStudent?.studentId}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Batch</span>
+          <p className="text-ink mt-0.5">{currentStudent?.batch}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Roll No.</span>
+          <p className="font-mono text-ink mt-0.5">{currentStudent?.rollNo}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Phone</span>
+          <p className="text-ink mt-0.5">{currentStudent?.phone}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Parent Phone</span>
+          <p className="text-ink mt-0.5">{currentStudent?.parentPhone}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Email</span>
+          <p className="text-ink mt-0.5">{currentStudent?.email}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Fee Status</span>
+          <p className="text-ink mt-0.5">{currentStudent?.feeStatus}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Admission Date</span>
+          <p className="text-ink mt-0.5">{currentStudent?.admissionDate}</p>
+        </div>
+        <div>
+          <span className="text-ink-muted block text-xs">Status</span>
+          <p className="text-ink mt-0.5">{currentStudent?.status}</p>
+        </div>
+      </div>
+    </DetailsDialog>
+  ) : null;
 
   const fetchData = async () => {
     if (!instituteId) return;
@@ -266,8 +319,27 @@ export default function InstituteBatchesStudentsSection({ instituteId }) {
                 filteredStudents.map((student, idx) => {
                   const batchId = student.batchId || (Array.isArray(student.batchIds) ? student.batchIds[0] : null);
                   const batchName = batchId ? batchMap.get(String(batchId))?.name || batchId : 'Unassigned';
+                  const studentId = student.studentId || student.id || '—';
                   return (
-                    <tr key={student.id || idx} className="hover:bg-hover/60">
+                    <tr
+                      key={student.id || idx}
+                      className="hover:bg-hover/60"
+                      onClick={() => {
+                        setCurrentStudent({
+                          name: student.name || student.fullName || 'Unnamed Student',
+                          studentId: studentId,
+                          batch: batchName,
+                          rollNo: student.rollNumber || student.studentId || '—',
+                          phone: student.phone || student.mobile || '—',
+                          parentPhone: student.parentPhone || '—',
+                          email: student.email || '—',
+                          feeStatus: student.feeStatus || '—',
+                          admissionDate: student.admissionDate || '—',
+                          status: student.status || 'active',
+                        });
+                        setShowStudentDetails(true);
+                      }}
+                    >
                       <td className="px-4 py-2.5">
                         <p className="text-sm font-medium text-ink">
                           {student.name || student.fullName || 'Unnamed Student'}
@@ -294,6 +366,7 @@ export default function InstituteBatchesStudentsSection({ instituteId }) {
           </table>
         </div>
       </div>
+      {studentDetails}
     </div>
   );
 }

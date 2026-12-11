@@ -664,9 +664,11 @@ export default function PlansView({ user, csrfToken, onNotify }) {
               const stu = l.maxStudents === -1 ? '∞' : l.maxStudents ?? row.maxStudents ?? '—';
               const stf = l.maxStaff === -1 ? '∞' : l.maxStaff ?? row.maxStaff ?? '—';
               const bch = l.maxBatches === -1 ? '∞' : l.maxBatches ?? row.maxBatches;
+              const dbr = l.dailyBackupRestoreLimit ?? row.dailyBackupRestoreLimit ?? 3;
+              const backupStr = dbr === -1 ? 'Unlimited backups' : `${dbr} backups/day`;
               return (
                 <span className="text-xs font-mono tabular-nums text-ink-secondary">
-                  {stu} students · {stf} staff{bch != null ? ` · ${bch} batches` : ''}
+                  {stu} students · {stf} staff{bch != null ? ` · ${bch} batches` : ''} · {backupStr}
                 </span>
               );
             },

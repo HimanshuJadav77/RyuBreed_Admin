@@ -26,6 +26,7 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
   const [trials, setTrials] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [trialFilter, setTrialFilter] = useState('all');
 
   const [selectedSub, setSelectedSub] = useState(null);
   const [selectedPayment, setSelectedPayment] = useState(null);
@@ -116,7 +117,23 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
     const totalRevenue = payments
       .filter((p) => ['paid', 'succeeded', 'captured', 'completed'].includes(String(p.status || '').toLowerCase()))
       .reduce((acc, p) => acc + Number(p.amount || 0), 0);
-    return { active, expiring, trialCount: trials.length, totalRevenue };
+    const ongoingTrials = trials.filter((t) => {
+      const status = String(t.status || '').toLowerCase();
+      if (status === 'trial') return true;
+      const end = t.endAt || t.trialEndDate || t.endDate;
+      if (!end) return false;
+      const ms = new Date(end).getTime() - Date.now();
+      return ms > 0;
+    }).length;
+    const completedTrials = trials.filter((t) => {
+      const status = String(t.status || '').toLowerCase();
+      if (status === 'expired' || status === 'cancelled' || status === 'revoked') return true;
+      const end = t.endAt || t.trialEndDate || t.endDate;
+      if (!end) return status !== 'trial' && status !== 'active';
+      const ms = new Date(end).getTime() - Date.now();
+      return ms <= 0;
+    }).length;
+    return { active, expiring, trialCount: trials.length, ongoingTrialCount: ongoingTrials, completedTrialCount: completedTrials, totalRevenue };
   }, [subscriptions, payments, trials]);
 
   const filteredSubscriptions = useMemo(() => {
@@ -125,6 +142,23 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
       (s) => String(s.status || '').toLowerCase() === statusFilter
     );
   }, [subscriptions, statusFilter]);
+
+  const filteredTrials = useMemo(() => {
+    if (trialFilter === 'all') return trials;
+    const filter = trialFilter === 'ongoing' ? 'ongoing' : 'completed';
+    return trials.filter((t) => {
+      const status = String(t.status || '').toLowerCase();
+      if (filter === 'ongoing') {
+        const end = t.endAt || t.trialEndDate || t.endDate;
+        if (!end) return status === 'trial';
+        return new Date(end).getTime() > Date.now() && status === 'trial';
+      } else {
+        const end = t.endAt || t.trialEndDate || t.endDate;
+        if (!end) return status !== 'trial' && status !== 'active';
+        return new Date(end).getTime() <= Date.now() || status !== 'trial' && status !== 'active';
+      }
+    });
+  }, [trials, trialFilter]);
 
   // ==================== SUBSCRIPTION INSPECTOR VIEW ====================
   if (selectedSub) {
@@ -443,6 +477,20 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
           loading={loading}
         />
         <MetricCard
+          label="Ongoing Trials"
+          value={formatNumber(metrics.ongoingTrialCount)}
+          icon={Clock}
+          tone="brand"
+          loading={loading}
+        />
+        <MetricCard
+          label="Completed Trials"
+          value={formatNumber(metrics.completedTrialCount)}
+          icon={AlertTriangle}
+          tone={metrics.completedTrialCount > 0 ? 'warn' : 'default'}
+          loading={loading}
+        />
+        <MetricCard
           label="Recorded Revenue"
           value={formatCurrency(metrics.totalRevenue, 'INR')}
           icon={CreditCard}
@@ -484,6 +532,18 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
             <option value="expired">Expired</option>
             <option value="cancelled">Cancelled</option>
             <option value="revoked">Revoked</option>
+          </select>
+        )}
+        {activeTab === 'subscriptions' && (
+          <select
+            value={trialFilter}
+            onChange={(e) => setTrialFilter(e.target.value)}
+            aria-label="Filter trial status"
+            className="field-select text-xs py-1.5 ml-3"
+          >
+            <option value="all">All Trials</option>
+            <option value="ongoing">Ongoing</option>
+            <option value="completed">Completed/Expired</option>
           </select>
         )}
       </div>
@@ -661,11 +721,11 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
               ),
             },
           ]}
-          data={trials}
+          data={filteredTrials}
           loading={loading}
           searchPlaceholder="Search active trials..."
-          emptyTitle="No active trials"
-          emptyDescription="Grant trials from any institute workspace."
+          emptyTitle="No trials found"
+          emptyDescription={trialFilter === 'ongoing' ? 'No ongoing trials' : 'No completed/expired trials'}
         />
       )}
 
