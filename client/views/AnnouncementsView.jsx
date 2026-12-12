@@ -168,6 +168,8 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
       );
       setForm(EMPTY_FORM);
       setPreviewResult(null);
+      setEditingId(null);
+      setForm(EMPTY_FORM);
       setComposing(false);
       await fetchData();
     } catch (err) {
@@ -227,6 +229,8 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
           backLabel="Back to Announcements"
           onBack={() => {
             setComposing(false);
+            setEditingId(null);
+            setForm(EMPTY_FORM);
             setPreviewResult(null);
           }}
           title="Compose Announcement"
@@ -559,7 +563,12 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
             {canManage && (
               <button
                 type="button"
-                onClick={() => setComposing(true)}
+                onClick={() => {
+                  setEditingId(null);
+                  setForm(EMPTY_FORM);
+                  setPreviewResult(null);
+                  setComposing(true);
+                }}
                 className="btn btn-md btn-primary"
               >
                 <Plus className="w-4 h-4" />
