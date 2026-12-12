@@ -160,12 +160,25 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
       if (!res.ok || data.success === false) {
         throw new Error(data.error || 'Failed to publish announcement');
       }
-      onNotify?.(
-        form.sendMode === 'scheduled'
-          ? 'Announcement scheduled successfully'
-          : 'Announcement published',
-        'success'
-      );
+      const ann = data.announcement || {};
+      if (ann.pushStatus === 'failed' || ann.pushStatus === 'skipped') {
+        onNotify?.(
+          `Published, but push ${ann.pushStatus}: ${ann.lastPushError || 'No FCM tokens'}`,
+          'error'
+        );
+      } else if (ann.pushStatus === 'sent' || ann.pushStatus === 'partial') {
+        onNotify?.(
+          `Published & push ${ann.pushStatus} (${ann.pushDelivered ?? 0}/${ann.pushDeviceCount ?? 0} devices)`,
+          'success'
+        );
+      } else {
+        onNotify?.(
+          form.sendMode === 'scheduled'
+            ? 'Announcement scheduled successfully'
+            : 'Announcement published',
+          'success'
+        );
+      }
       setForm(EMPTY_FORM);
       setPreviewResult(null);
       setEditingId(null);
@@ -622,7 +635,15 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
                 <span className="text-ink-muted">
                   {' '}
                   · {String(row.deliveryChannel || row.channel || 'in_app').replace(/_/g, ' ')}
+                  {row.pushStatus && row.pushStatus !== 'not_requested'
+                    ? ` · Push: ${row.pushStatus}${row.pushDelivered ? ` (${row.pushDelivered})` : ''}`
+                    : ''}
                 </span>
+                {row.lastPushError ? (
+                  <p className="text-[11px] text-danger mt-0.5 truncate max-w-xs" title={row.lastPushError}>
+                    {row.lastPushError}
+                  </p>
+                ) : null}
               </div>
             ),
           },
