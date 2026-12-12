@@ -89,8 +89,11 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
     severity: form.severity,
     channel: form.channel,
     deliveryChannel: form.channel,
+    targetType: form.audienceType,
     audienceType: form.audienceType,
     targetPlanId: form.audienceType === 'plan' ? form.targetPlanId : undefined,
+    targetPlanIds:
+      form.audienceType === 'plan' && form.targetPlanId ? [form.targetPlanId] : undefined,
     targetInstituteIds: form.audienceType === 'selected' ? form.targetInstituteIds : undefined,
     sendMode: form.sendMode,
     startsAt: form.sendMode === 'scheduled' && form.startsAt ? new Date(form.startsAt).toISOString() : undefined,
@@ -290,7 +293,7 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
                   <div className="segmented-track w-full grid grid-cols-3">
                     {[
                       { id: 'in_app', label: 'In-App' },
-                      { id: 'push', label: 'Push' },
+                      { id: 'fcm', label: 'Push' },
                       { id: 'both', label: 'Both' },
                     ].map((ch) => (
                       <button
@@ -502,7 +505,7 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
             )}
 
             {/* Android Push Preview */}
-            {(form.channel === 'push' || form.channel === 'both') && (
+            {(form.channel === 'fcm' || form.channel === 'both') && (
               <section className="panel p-5 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
                   <Smartphone className="w-3.5 h-3.5" />
