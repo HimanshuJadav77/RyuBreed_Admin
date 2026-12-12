@@ -274,7 +274,6 @@ export async function getInstituteBackupOverview({ db, instituteId }) {
   }
   const inst = instSnap.data() || {};
   const todayKey = new Date().toISOString().slice(0, 10);
-  const dailyLimit = Number(inst.planSnapshot?.quotas?.dailyBackupRestoreLimit ?? 2);
   const usedToday = inst.backupOpsDate === todayKey ? Number(inst.backupOpsCount || 0) : 0;
 
   const logsSnap = await db
@@ -308,8 +307,9 @@ export async function getInstituteBackupOverview({ db, instituteId }) {
     quota: {
       dateKey: todayKey,
       used: usedToday,
-      limit: dailyLimit,
-      remaining: Math.max(0, dailyLimit - usedToday),
+      limit: -1,
+      remaining: 999999,
+      unlimited: true,
     },
     lastVerifiedBackup,
     history,
@@ -326,9 +326,6 @@ async function writeAudit(db, entry) {
 
 export async function initiateAdminBackup({ db, instituteId, adminUser }) {
   const overview = await getInstituteBackupOverview({ db, instituteId });
-  if (overview.quota.remaining <= 0) {
-    throw new Error(`Daily backup/restore quota exceeded for institute "${instituteId}".`);
-  }
 
   const now = new Date().toISOString();
   const backupId = `bkp_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
@@ -380,9 +377,6 @@ export async function initiateAdminRestore({ db, instituteId, backupId, confirm,
   }
 
   const overview = await getInstituteBackupOverview({ db, instituteId });
-  if (overview.quota.remaining <= 0) {
-    throw new Error(`Daily backup/restore quota exceeded for institute "${instituteId}".`);
-  }
 
   const backupDoc = await db
     .collection('institutes')

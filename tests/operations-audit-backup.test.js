@@ -248,11 +248,9 @@ test('Phase 9: backup verification, quota enforcement, and Super Admin restore c
   });
   assert.equal(rst.status, 'completed');
 
-  // 3rd operation hits daily quota
-  await assert.rejects(
-    () => initiateAdminBackup({ db, instituteId: 'inst_1', adminUser: superAdmin }),
-    /quota exceeded/
-  );
+  // 3rd operation also succeeds (no daily backup/restore limit)
+  const bkp2 = await initiateAdminBackup({ db, instituteId: 'inst_1', adminUser: superAdmin });
+  assert.equal(bkp2.status, 'completed');
 });
 
 test('Phase 9: support summary isolation, support notes do not mutate billing, and job management', async () => {

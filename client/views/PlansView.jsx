@@ -62,7 +62,6 @@ function createEmptyPlan() {
     maxStudents: 250,
     maxStaff: 20,
     maxBatches: 25,
-    dailyBackupRestoreLimit: 3,
     unlimitedStudents: false,
     unlimitedStaff: false,
     unlimitedBatches: false,
@@ -126,9 +125,6 @@ function hydratePlanForm(plan) {
     maxStudents: maxStudents === -1 ? 0 : Number(maxStudents),
     maxStaff: maxStaff === -1 ? 0 : Number(maxStaff),
     maxBatches: maxBatches === -1 ? 0 : Number(maxBatches),
-    dailyBackupRestoreLimit: Number(
-      limits.dailyBackupRestoreLimit ?? plan.dailyBackupRestoreLimit ?? 3
-    ),
     unlimitedStudents: maxStudents === -1 || maxStudents === null,
     unlimitedStaff: maxStaff === -1 || maxStaff === null,
     unlimitedBatches: maxBatches === -1 || maxBatches === null,
@@ -230,7 +226,6 @@ export default function PlansView({ user, csrfToken, onNotify }) {
       maxStudents: form.unlimitedStudents ? -1 : Number(form.maxStudents) || 0,
       maxStaff: form.unlimitedStaff ? -1 : Number(form.maxStaff) || 0,
       maxBatches: form.unlimitedBatches ? -1 : Number(form.maxBatches) || 0,
-      dailyBackupRestoreLimit: Number(form.dailyBackupRestoreLimit ?? 3),
     };
     const allowedScreenSet = new Set(DEFAULT_SCREENS);
     const screenPermissions = Object.fromEntries(
@@ -495,18 +490,6 @@ export default function PlansView({ user, csrfToken, onNotify }) {
                     />
                   </div>
                 ))}
-                <div className="p-3 rounded-lg bg-elevated border border-line space-y-2">
-                  <label className="text-xs font-medium text-ink block">
-                    Daily Backup Limit <span className="text-ink-3 font-normal">(-1 = unlimited)</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={-1}
-                    value={form.dailyBackupRestoreLimit}
-                    onChange={(e) => setForm((f) => ({ ...f, dailyBackupRestoreLimit: e.target.value }))}
-                    className="field-input font-mono tabular-nums py-1.5 text-xs"
-                  />
-                </div>
               </div>
             </section>
 
@@ -718,11 +701,9 @@ export default function PlansView({ user, csrfToken, onNotify }) {
               const stu = l.maxStudents === -1 ? '∞' : l.maxStudents ?? row.maxStudents ?? '—';
               const stf = l.maxStaff === -1 ? '∞' : l.maxStaff ?? row.maxStaff ?? '—';
               const bch = l.maxBatches === -1 ? '∞' : l.maxBatches ?? row.maxBatches;
-              const dbr = l.dailyBackupRestoreLimit ?? row.dailyBackupRestoreLimit ?? 3;
-              const backupStr = dbr === -1 ? 'Unlimited backups' : `${dbr} backups/day`;
               return (
                 <span className="text-xs font-mono tabular-nums text-ink-secondary">
-                  {stu} students · {stf} staff{bch != null ? ` · ${bch} batches` : ''} · {backupStr}
+                  {stu} students · {stf} staff{bch != null ? ` · ${bch} batches` : ''}
                 </span>
               );
             },
