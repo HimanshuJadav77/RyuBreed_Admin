@@ -24,14 +24,28 @@ const DEFAULT_SCREENS = [
   'batches',
   'attendance',
   'fees',
-  'staff',
-  'homework',
-  'tests',
-  'materials',
+  'academics',
+  'notices',
   'reports',
-  'announcements',
+  'staff',
+  'scheduling',
   'settings',
 ];
+
+const DEFAULT_FEATURE_KEYS = new Set([
+  'cloudSync',
+  'multiDevice',
+  'feeStructures',
+  'pdfReceipts',
+  'homework',
+  'tests',
+  'studyMaterials',
+  'lessonPlans',
+  'whatsappReports',
+  'advancedPdfReports',
+  'studentIdCards',
+  'meritCertificates',
+]);
 
 function createEmptyPlan() {
   return {
@@ -218,17 +232,29 @@ export default function PlansView({ user, csrfToken, onNotify }) {
       maxBatches: form.unlimitedBatches ? -1 : Number(form.maxBatches) || 0,
       dailyBackupRestoreLimit: Number(form.dailyBackupRestoreLimit ?? 3),
     };
+    const allowedScreenSet = new Set(DEFAULT_SCREENS);
     const screenPermissions = Object.fromEntries(
-      Object.entries(form.screens || {}).map(([k, v]) => [
-        k,
-        typeof v === 'string' ? v : v ? 'full' : 'locked',
-      ])
+      Object.entries(form.screens || {})
+        .filter(([k]) => allowedScreenSet.has(k))
+        .map(([k, v]) => [
+          k,
+          typeof v === 'string' ? v : v ? 'full' : 'locked',
+        ])
     );
+    const allowedFeatureSet = new Set([
+      ...DEFAULT_FEATURE_KEYS,
+      ...featureCatalog
+        .filter((feat) => feat.feature_type !== 'screen')
+        .map((feat) => feat.feature_id || feat.key || feat.id)
+        .filter((k) => k && !allowedScreenSet.has(k)),
+    ]);
     const featurePermissions = Object.fromEntries(
-      Object.entries(form.features || {}).map(([k, v]) => [
-        k,
-        typeof v === 'string' ? v : v ? 'full' : 'locked',
-      ])
+      Object.entries(form.features || {})
+        .filter(([k]) => allowedFeatureSet.has(k))
+        .map(([k, v]) => [
+          k,
+          typeof v === 'string' ? v : v ? 'full' : 'locked',
+        ])
     );
     const highlights = form.highlightsText
       .split('\n')
@@ -570,7 +596,7 @@ export default function PlansView({ user, csrfToken, onNotify }) {
               </div>
             </section>
 
-            {featureCatalog.length > 0 && (
+            {featureCatalog.filter((feat) => feat.feature_type !== 'screen' && !DEFAULT_SCREENS.includes(feat.feature_id || feat.key || feat.id)).length > 0 && (
               <section className="panel overflow-hidden">
                 <div className="panel-header">
                   <h2 className="text-sm font-display font-semibold text-ink">
@@ -578,7 +604,9 @@ export default function PlansView({ user, csrfToken, onNotify }) {
                   </h2>
                 </div>
                 <div className="divide-y divide-line max-h-80 overflow-y-auto">
-                  {featureCatalog.map((feat) => {
+                  {featureCatalog
+                    .filter((feat) => feat.feature_type !== 'screen' && !DEFAULT_SCREENS.includes(feat.feature_id || feat.key || feat.id))
+                    .map((feat) => {
                     const key = feat.feature_id || feat.key || feat.id;
                     const label = feat.feature_name || feat.name || key;
                     const enabled = form.features[key] !== false;
