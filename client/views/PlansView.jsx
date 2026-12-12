@@ -579,7 +579,8 @@ export default function PlansView({ user, csrfToken, onNotify }) {
                 </div>
                 <div className="divide-y divide-line max-h-80 overflow-y-auto">
                   {featureCatalog.map((feat) => {
-                    const key = feat.key || feat.id;
+                    const key = feat.feature_id || feat.key || feat.id;
+                    const label = feat.feature_name || feat.name || key;
                     const enabled = form.features[key] !== false;
                     return (
                       <div
@@ -588,7 +589,7 @@ export default function PlansView({ user, csrfToken, onNotify }) {
                       >
                         <div className="min-w-0">
                           <p className="text-xs font-medium text-ink truncate">
-                            {feat.name || key}
+                            {label}
                           </p>
                           <p className="text-[11px] font-mono text-ink-muted truncate">{key}</p>
                         </div>
