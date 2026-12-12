@@ -114,11 +114,13 @@ export async function verifyAdminAuthorization(uid, db = null, email = null) {
     }
   } catch (e) {
     console.error('Admin authorization lookup error:', e?.message || e);
-    return {
+    const result = {
       authorized: false,
       lookupFailed: true,
       reason: 'Unable to verify administrator record in Firestore.',
     };
+    console.warn('[AUTH] Firestore lookup failed for admin authorization', { uid, error: e?.message || e });
+    return result;
   }
 
   return { authorized: false, reason: 'User is not an active administrator' };
@@ -134,6 +136,10 @@ export async function requireAdminSession(req, res, next) {
 
   const { uid, email } = req.session.adminUser;
   const authResult = await verifyAdminAuthorization(uid, req.db, email);
+
+  if (authResult.lookupFailed) {
+    console.warn('[AUTH] Admin authorization lookup failed', { uid, email, reason: authResult.reason });
+  }
 
   if (authResult.revoked) {
     const renderDenied = () => {
