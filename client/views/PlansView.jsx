@@ -68,17 +68,25 @@ function hydratePlanForm(plan) {
   for (const s of DEFAULT_SCREENS) {
     if (rawScreens && typeof rawScreens === 'object') {
       const val = rawScreens[s];
-      screensObj[s] = val !== false && val !== 'hidden' && val !== 'none';
+      screensObj[s] = val !== false && val !== 'hidden' && val !== 'none' && val !== 'locked';
     } else if (Array.isArray(plan.allowedScreens)) {
       screensObj[s] = plan.allowedScreens.includes(s);
     } else {
       screensObj[s] = true;
     }
   }
-  const featuresObj =
-    plan.features && typeof plan.features === 'object' && !Array.isArray(plan.features)
-      ? { ...plan.features }
+  const rawFeatPerms =
+    plan.featurePermissions && typeof plan.featurePermissions === 'object'
+      ? plan.featurePermissions
+      : plan.features && typeof plan.features === 'object' && !Array.isArray(plan.features)
+      ? plan.features
       : {};
+  const featuresObj = Object.fromEntries(
+    Object.entries(rawFeatPerms).map(([k, v]) => [
+      k,
+      v !== false && v !== 'locked' && v !== 'hidden' && v !== 'none',
+    ])
+  );
   const highlights = Array.isArray(plan.highlights)
     ? plan.highlights.join('\n')
     : Array.isArray(plan.features)
@@ -204,6 +212,29 @@ export default function PlansView({ user, csrfToken, onNotify }) {
       return;
     }
 
+    const quotas = {
+      maxStudents: form.unlimitedStudents ? -1 : Number(form.maxStudents) || 0,
+      maxStaff: form.unlimitedStaff ? -1 : Number(form.maxStaff) || 0,
+      maxBatches: form.unlimitedBatches ? -1 : Number(form.maxBatches) || 0,
+      dailyBackupRestoreLimit: Number(form.dailyBackupRestoreLimit ?? 3),
+    };
+    const screenPermissions = Object.fromEntries(
+      Object.entries(form.screens || {}).map(([k, v]) => [
+        k,
+        typeof v === 'string' ? v : v ? 'full' : 'locked',
+      ])
+    );
+    const featurePermissions = Object.fromEntries(
+      Object.entries(form.features || {}).map(([k, v]) => [
+        k,
+        typeof v === 'string' ? v : v ? 'full' : 'locked',
+      ])
+    );
+    const highlights = form.highlightsText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+
     const payload = {
       id: form.id.trim() || undefined,
       name: form.name.trim(),
@@ -216,18 +247,12 @@ export default function PlansView({ user, csrfToken, onNotify }) {
       trialDays: Number(form.trialDays) || 0,
       status: form.status,
       isPublic: form.isPublic,
-      limits: {
-        maxStudents: form.unlimitedStudents ? -1 : Number(form.maxStudents) || 0,
-        maxStaff: form.unlimitedStaff ? -1 : Number(form.maxStaff) || 0,
-        maxBatches: form.unlimitedBatches ? -1 : Number(form.maxBatches) || 0,
-        dailyBackupRestoreLimit: Number(form.dailyBackupRestoreLimit ?? 3),
-      },
-      screens: form.screens,
-      features: form.features,
-      highlights: form.highlightsText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean),
+      quotas,
+      limits: quotas,
+      screenPermissions,
+      featurePermissions,
+      features: highlights,
+      highlights,
     };
 
     const url =
