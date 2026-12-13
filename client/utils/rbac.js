@@ -20,6 +20,8 @@ export const PERMISSIONS = {
   VIEW_SUPPORT: 'viewSupport',
   MANAGE_SUPPORT_NOTES: 'manageSupportNotes',
   MANAGE_BACKUPS: 'manageBackups',
+  MANAGE_ANNOUNCEMENTS: 'manageAnnouncements',
+  MANAGE_APP_CONFIG: 'manageAppConfig',
 };
 
 const PERMISSION_ALIASES = {
@@ -35,13 +37,13 @@ const PERMISSION_ALIASES = {
     PERMISSIONS.GRANT_TRIAL,
   ],
   'plans.view': [PERMISSIONS.VIEW_PLANS],
-  'plans.manage': [PERMISSIONS.MANAGE_PLANS],
+  'plans.manage': [PERMISSIONS.MANAGE_PLANS, PERMISSIONS.MANAGE_FEATURES, PERMISSIONS.DELETE_PLANS],
   'features.view': [PERMISSIONS.VIEW_PLANS, PERMISSIONS.MANAGE_FEATURES],
   'features.manage': [PERMISSIONS.MANAGE_FEATURES],
   'app_config.view': [PERMISSIONS.VIEW_DASHBOARD, PERMISSIONS.MANAGE_FEATURES],
-  'app_config.manage': [PERMISSIONS.MANAGE_FEATURES, PERMISSIONS.MANAGE_PLANS],
+  'app_config.manage': [PERMISSIONS.MANAGE_FEATURES, PERMISSIONS.MANAGE_PLANS, PERMISSIONS.MANAGE_APP_CONFIG],
   'announcements.view': [PERMISSIONS.VIEW_DASHBOARD, PERMISSIONS.VIEW_INSTITUTES],
-  'announcements.manage': [PERMISSIONS.MANAGE_INSTITUTES, PERMISSIONS.MANAGE_FEATURES],
+  'announcements.manage': [PERMISSIONS.MANAGE_ANNOUNCEMENTS],
   'data_transfer.view': [PERMISSIONS.IMPORT_DATA, PERMISSIONS.EXPORT_DATA],
   'support.view': [PERMISSIONS.VIEW_SUPPORT],
   'support.manage': [PERMISSIONS.MANAGE_SUPPORT_NOTES, PERMISSIONS.MANAGE_BACKUPS],
@@ -92,8 +94,6 @@ export function formatRoleLabel(userOrRole) {
   switch ((userOrRole || '').toLowerCase()) {
     case 'super_admin':
       return 'Super Admin';
-    case 'operations_admin':
-      return 'Operations Admin';
     case 'billing_admin':
       return 'Billing Admin';
     case 'admin':

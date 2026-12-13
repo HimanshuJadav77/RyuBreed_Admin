@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, X, Eye } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { RefreshCw, Search, X, Eye, Plus, Edit3, Trash2, Save, Loader2 } from 'lucide-react';
 import DetailsDialog from './DetailsDialog';
+import Modal, { ConfirmDialog } from './Modal';
 import { formatDate } from '../utils/format';
 
 const ENTITIES = [
@@ -14,7 +15,76 @@ const ENTITIES = [
   { key: 'lessonPlans', label: 'Lesson Plans' },
 ];
 
-export default function InstituteDataSection({ instituteId }) {
+// Entity-specific field definitions for validation and form generation
+const ENTITY_FIELDS = {
+  staff: [
+    { key: 'name', label: 'Name', type: 'text', required: true },
+    { key: 'email', label: 'Email', type: 'email', required: true },
+    { key: 'phone', label: 'Phone', type: 'tel', required: false },
+    { key: 'role', label: 'Role', type: 'text', required: true },
+    { key: 'department', label: 'Department', type: 'text', required: false },
+  ],
+  attendance: [
+    { key: 'studentId', label: 'Student ID', type: 'text', required: true },
+    { key: 'date', label: 'Date', type: 'date', required: true },
+    { key: 'status', label: 'Status', type: 'select', required: true, options: ['Present', 'Absent', 'Late', 'Excused'] },
+    { key: 'batchId', label: 'Batch ID', type: 'text', required: false },
+    { key: 'notes', label: 'Notes', type: 'textarea', required: false },
+  ],
+  feeStructures: [
+    { key: 'name', label: 'Structure Name', type: 'text', required: true },
+    { key: 'description', label: 'Description', type: 'textarea', required: false },
+    { key: 'amount', label: 'Amount', type: 'number', required: true, min: 0, step: 0.01 },
+    { key: 'currency', label: 'Currency', type: 'text', required: true, default: 'INR' },
+    { key: 'frequency', label: 'Frequency', type: 'select', required: true, options: ['monthly', 'quarterly', 'annually', 'one-time'] },
+    { key: 'applicableGrades', label: 'Applicable Grades', type: 'text', required: false, placeholder: 'e.g., 1-5,9-12' },
+  ],
+  feePayments: [
+    { key: 'studentId', label: 'Student ID', type: 'text', required: true },
+    { key: 'feeStructureId', label: 'Fee Structure ID', type: 'text', required: true },
+    { key: 'amount', label: 'Amount Paid', type: 'number', required: true, min: 0, step: 0.01 },
+    { key: 'paymentMethod', label: 'Payment Method', type: 'select', required: true, options: ['cash', 'upi', 'card', 'bank_transfer', 'cheque'] },
+    { key: 'paymentDate', label: 'Payment Date', type: 'date', required: true },
+    { key: 'receiptNumber', label: 'Receipt Number', type: 'text', required: false },
+    { key: 'status', label: 'Status', type: 'select', required: true, options: ['pending', 'completed', 'failed', 'refunded'] },
+  ],
+  homeworks: [
+    { key: 'title', label: 'Title', type: 'text', required: true },
+    { key: 'description', label: 'Description', type: 'textarea', required: false },
+    { key: 'batchId', label: 'Batch ID', type: 'text', required: true },
+    { key: 'assignedDate', label: 'Assigned Date', type: 'date', required: true },
+    { key: 'dueDate', label: 'Due Date', type: 'date', required: true },
+    { key: 'subject', label: 'Subject', type: 'text', required: false },
+  ],
+  tests: [
+    { key: 'title', label: 'Test Title', type: 'text', required: true },
+    { key: 'subject', label: 'Subject', type: 'text', required: true },
+    { key: 'batchId', label: 'Batch ID', type: 'text', required: true },
+    { key: 'testDate', label: 'Test Date', type: 'date', required: true },
+    { key: 'maxMarks', label: 'Max Marks', type: 'number', required: true, min: 1 },
+    { key: 'durationMinutes', label: 'Duration (minutes)', type: 'number', required: false, min: 1 },
+    { key: 'testType', label: 'Test Type', type: 'select', required: true, options: ['unit', 'midterm', 'final', 'quiz', 'practice'] },
+  ],
+  studyMaterials: [
+    { key: 'title', label: 'Title', type: 'text', required: true },
+    { key: 'description', label: 'Description', type: 'textarea', required: false },
+    { key: 'subject', label: 'Subject', type: 'text', required: true },
+    { key: 'grade', label: 'Grade/Class', type: 'text', required: false },
+    { key: 'fileUrl', label: 'File URL', type: 'url', required: false },
+    { key: 'materialType', label: 'Material Type', type: 'select', required: true, options: ['pdf', 'video', 'link', 'document', 'presentation'] },
+  ],
+  lessonPlans: [
+    { key: 'title', label: 'Lesson Title', type: 'text', required: true },
+    { key: 'subject', label: 'Subject', type: 'text', required: true },
+    { key: 'grade', label: 'Grade/Class', type: 'text', required: true },
+    { key: 'topic', label: 'Topic', type: 'text', required: true },
+    { key: 'objectives', label: 'Learning Objectives', type: 'textarea', required: false },
+    { key: 'durationMinutes', label: 'Duration (minutes)', type: 'number', required: false, min: 1 },
+    { key: 'planDate', label: 'Lesson Date', type: 'date', required: true },
+  ],
+};
+
+export default function InstituteDataSection({ instituteId, csrfToken, onNotify }) {
   const [entity, setEntity] = useState('staff');
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -22,7 +92,15 @@ export default function InstituteDataSection({ instituteId }) {
   const [search, setSearch] = useState('');
   const [selectedRecord, setSelectedRecord] = useState(null);
 
-  const loadEntity = async (targetEntity = entity) => {
+  // CUD modals
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editingRecord, setEditingRecord] = useState(null);
+  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [formData, setFormData] = useState({});
+
+  const loadEntity = useCallback(async (targetEntity = entity) => {
     if (!instituteId) return;
     setLoading(true);
     setError(null);
@@ -41,12 +119,12 @@ export default function InstituteDataSection({ instituteId }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [instituteId, entity]);
 
   useEffect(() => {
     setSearch('');
     loadEntity(entity);
-  }, [instituteId, entity]);
+  }, [instituteId, entity, loadEntity]);
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -87,6 +165,136 @@ export default function InstituteDataSection({ instituteId }) {
     return <span className="text-xs text-ink truncate block max-w-[220px]">{String(value)}</span>;
   };
 
+  // CUD Operations
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    const fields = ENTITY_FIELDS[entity] || [];
+    for (const field of fields) {
+      if (field.required && (!formData[field.key] || String(formData[field.key]).trim() === '')) {
+        onNotify?.(`${field.label} is required`, 'warning');
+        return;
+      }
+    }
+    setActionLoading(true);
+    try {
+      const res = await fetch(
+        `/api/institutes/${encodeURIComponent(instituteId)}/data/${encodeURIComponent(entity)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-csrf-token': csrfToken || '',
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ ...formData, _csrf: csrfToken }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Create failed');
+      }
+      onNotify?.(`${ENTITY_FIELDS[entity]?.[0]?.label || 'Record'} created successfully`, 'success');
+      setCreateOpen(false);
+      setFormData({});
+      loadEntity();
+    } catch (err) {
+      onNotify?.(err.message || 'Failed to create record', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleEdit = async (e) => {
+    e.preventDefault();
+    const fields = ENTITY_FIELDS[entity] || [];
+    for (const field of fields) {
+      if (field.required && (!formData[field.key] || String(formData[field.key]).trim() === '')) {
+        onNotify?.(`${field.label} is required`, 'warning');
+        return;
+      }
+    }
+    if (!editingRecord?.id) return;
+    setActionLoading(true);
+    try {
+      const res = await fetch(
+        `/api/institutes/${encodeURIComponent(instituteId)}/data/${encodeURIComponent(entity)}/${encodeURIComponent(editingRecord.id)}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-csrf-token': csrfToken || '',
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ ...formData, _csrf: csrfToken }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Update failed');
+      }
+      onNotify?.(`${ENTITY_FIELDS[entity]?.[0]?.label || 'Record'} updated successfully`, 'success');
+      setEditOpen(false);
+      setEditingRecord(null);
+      setFormData({});
+      loadEntity();
+    } catch (err) {
+      onNotify?.(err.message || 'Failed to update record', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteConfirm) return;
+    setActionLoading(true);
+    try {
+      const res = await fetch(
+        `/api/institutes/${encodeURIComponent(instituteId)}/data/${encodeURIComponent(entity)}/${encodeURIComponent(deleteConfirm)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-csrf-token': csrfToken || '',
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ _csrf: csrfToken }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Delete failed');
+      }
+      onNotify?.(`${ENTITY_FIELDS[entity]?.[0]?.label || 'Record'} deleted successfully`, 'success');
+      setDeleteConfirm(null);
+      loadEntity();
+    } catch (err) {
+      onNotify?.(err.message || 'Failed to delete record', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const openCreate = () => {
+    const defaults = {};
+    (ENTITY_FIELDS[entity] || []).forEach(f => {
+      if (f.default) defaults[f.key] = f.default;
+      if (f.type === 'date' && !f.default) defaults[f.key] = new Date().toISOString().slice(0, 10);
+    });
+    setFormData(defaults);
+    setCreateOpen(true);
+  };
+
+  const openEdit = (rec) => {
+    setEditingRecord(rec);
+    setFormData({ ...rec });
+    setEditOpen(true);
+  };
+
+  const openDeleteConfirm = (id) => setDeleteConfirm(id);
+
+  const currentFields = ENTITY_FIELDS[entity] || [];
+  const entityLabel = ENTITIES.find(e => e.key === entity)?.label || entity;
+
   return (
     <div className="space-y-4">
       {/* Entity Selector */}
@@ -111,24 +319,32 @@ export default function InstituteDataSection({ instituteId }) {
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => loadEntity(entity)}
-          disabled={loading}
-          className="btn btn-sm btn-secondary"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => loadEntity(entity)}
+            disabled={loading}
+            className="btn btn-sm btn-secondary"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={openCreate}
+            className="btn btn-sm btn-primary"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add {entityLabel}
+          </button>
+        </div>
       </div>
 
       {/* Records Table */}
       <div className="panel overflow-hidden">
         <div className="px-4 py-3 border-b border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-ink">
-              {ENTITIES.find((e) => e.key === entity)?.label || entity}
-            </h3>
+            <h3 className="text-sm font-semibold text-ink">{entityLabel}</h3>
             <span className="text-xs font-mono text-ink-muted tabular-nums">
               ({filteredRecords.length} {filteredRecords.length === 1 ? 'record' : 'records'})
             </span>
@@ -175,7 +391,7 @@ export default function InstituteDataSection({ instituteId }) {
                     </th>
                   ))}
                   <th className="px-4 py-2.5 text-right text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-                    Inspect
+                    Actions
                   </th>
                 </tr>
               </thead>
@@ -211,14 +427,29 @@ export default function InstituteDataSection({ instituteId }) {
                         </td>
                       ))}
                       <td className="px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedRecord(rec)}
-                          className="btn btn-sm btn-ghost px-2"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          JSON
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRecord(rec)}
+                            className="btn btn-sm btn-ghost px-2"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEdit(rec)}
+                            className="btn btn-sm btn-ghost px-2"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDeleteConfirm(rec.id)}
+                            className="btn btn-sm btn-ghost text-danger px-2"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -229,6 +460,123 @@ export default function InstituteDataSection({ instituteId }) {
         )}
       </div>
 
+      {/* Create Modal */}
+      <Modal
+        isOpen={createOpen}
+        onClose={() => { setCreateOpen(false); setFormData({}); }}
+        title={`Add ${entityLabel}`}
+        size="md"
+        footer={
+          <>
+            <button type="button" onClick={() => { setCreateOpen(false); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
+            <button type="button" onClick={handleCreate} disabled={actionLoading} className="btn btn-md btn-primary">
+              {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {actionLoading ? 'Creating...' : `Create ${entityLabel}`}
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleCreate} className="space-y-4">
+          {currentFields.map((field) => (
+            <div key={field.key}>
+              <label className="field-label">{field.label} {field.required && <span className="text-danger">*</span>}</label>
+              {field.type === 'select' ? (
+                <select
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  className="field-select w-full"
+                >
+                  <option value="">Select...</option>
+                  {(field.options || []).map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                </select>
+              ) : field.type === 'textarea' ? (
+                <textarea
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  rows={3}
+                  className="field-input"
+                  placeholder={field.placeholder}
+                />
+              ) : (
+                <input
+                  type={field.type}
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  className="field-input"
+                  placeholder={field.placeholder}
+                  min={field.min}
+                  step={field.step}
+                />
+              )}
+            </div>
+          ))}
+        </form>
+      </Modal>
+
+      {/* Edit Modal */}
+      <Modal
+        isOpen={editOpen}
+        onClose={() => { setEditOpen(false); setEditingRecord(null); setFormData({}); }}
+        title={`Edit ${entityLabel}`}
+        size="md"
+        footer={
+          <>
+            <button type="button" onClick={() => { setEditOpen(false); setEditingRecord(null); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
+            <button type="button" onClick={handleEdit} disabled={actionLoading} className="btn btn-md btn-primary">
+              {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {actionLoading ? 'Saving...' : `Save Changes`}
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleEdit} className="space-y-4">
+          {currentFields.map((field) => (
+            <div key={field.key}>
+              <label className="field-label">{field.label} {field.required && <span className="text-danger">*</span>}</label>
+              {field.type === 'select' ? (
+                <select
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  className="field-select w-full"
+                >
+                  <option value="">Select...</option>
+                  {(field.options || []).map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                </select>
+              ) : field.type === 'textarea' ? (
+                <textarea
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  rows={3}
+                  className="field-input"
+                  placeholder={field.placeholder}
+                />
+              ) : (
+                <input
+                  type={field.type}
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  className="field-input"
+                  placeholder={field.placeholder}
+                  min={field.min}
+                  step={field.step}
+                />
+              )}
+            </div>
+          ))}
+        </form>
+      </Modal>
+
+      {/* Delete Confirm Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(deleteConfirm)}
+        onClose={() => setDeleteConfirm(null)}
+        onConfirm={handleDelete}
+        title="Delete Record"
+        message={`Are you sure you want to delete this ${entityLabel.toLowerCase()} record? This action cannot be undone.`}
+        confirmLabel="Delete"
+        variant="danger"
+        loading={actionLoading}
+      />
+
+      {/* Details Dialog */}
       <DetailsDialog
         isOpen={Boolean(selectedRecord)}
         onClose={() => setSelectedRecord(null)}

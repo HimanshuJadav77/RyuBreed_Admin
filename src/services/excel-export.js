@@ -149,10 +149,13 @@ export async function runExportJobSync({
   // Create shared data worksheets first so Excel opens directly on data (Metadata goes last)
   const sheets = {};
   const rowCounts = {};
+  const columnKeys = {}; // Pre-compute column keys for each worksheet to avoid repeated .map()
   for (const cat of validCategories) {
     const def = WORKSHEET_DEFS[cat];
     const ws = workbook.addWorksheet(cat);
-    ws.addRow(def.columns.map((c) => c.key)).commit();
+    const keys = def.columns.map((c) => c.key);
+    columnKeys[cat] = keys;
+    ws.addRow(keys).commit();
     sheets[cat] = ws;
     rowCounts[cat] = 0;
   }
@@ -161,9 +164,13 @@ export async function runExportJobSync({
     if (rowCounts[cat] >= DATA_TRANSFER_LIMITS.MAX_EXPORT_ROWS_PER_CATEGORY) {
       return false;
     }
-    const def = WORKSHEET_DEFS[cat];
     const clean = stripSecretFields(record);
-    const values = def.columns.map((col) => sanitizeExcelCell(clean[col.key]));
+    const keys = columnKeys[cat];
+    // Use a pre-allocated array to avoid repeated allocations
+    const values = new Array(keys.length);
+    for (let i = 0; i < keys.length; i++) {
+      values[i] = sanitizeExcelCell(clean[keys[i]]);
+    }
     sheets[cat].addRow(values).commit();
     rowCounts[cat]++;
     if (jobRecord) {
@@ -236,6 +243,8 @@ export async function runExportJobSync({
           }
         }
       }
+      // Clear batchNameToId after student processing to free memory
+      batchNameToId.clear();
 
       if (sheets.Staff) {
         const staffDoc = await db
@@ -264,6 +273,8 @@ export async function runExportJobSync({
               subjects: Array.isArray(member.subjects) ? member.subjects.join(', ') : member.subjects || '',
             });
           }
+          // Allow list to be GC'd
+          list = null;
         }
       }
 
@@ -296,6 +307,12 @@ export async function runExportJobSync({
           }
           if (reachedCap) break;
         }
+        // Clear seenIds after each category to free memory
+        seenIds.clear();
+      }
+      // Periodic GC hint for very large exports (Node.js --expose-gc)
+      if (jobRecord && jobRecord.processedInstitutes % 10 === 0 && global.gc) {
+        global.gc();
       }
     }
 

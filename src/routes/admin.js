@@ -48,20 +48,22 @@ router.get('/admins', serveReactOrApi(AdminController.listAdmins, PERMISSIONS.MA
 // Subscription mutation actions -> Handed off to Cloudflare Worker API (REG-IMPL-01)
 router.post('/trials/grant', requirePermission(PERMISSIONS.GRANT_TRIAL), AdminController.grantTrial);
 router.post('/plans/activate', requirePermission(PERMISSIONS.ACTIVATE_PLAN), AdminController.activatePlan);
-router.post('/plans/update', requireSuperAdmin(), AdminController.updatePlans);
-router.post('/plans/create', requireSuperAdmin(), AdminController.createPlan);
-router.put('/plans/:planId', requireSuperAdmin(), AdminController.updatePlanById);
-router.post('/plans/:planId/update', requireSuperAdmin(), AdminController.updatePlanById);
-router.post('/plans/:planId/duplicate', requireSuperAdmin(), AdminController.duplicatePlan);
-router.patch('/plans/:planId/status', requireSuperAdmin(), AdminController.setPlanStatus);
-router.post('/plans/:planId/status', requireSuperAdmin(), AdminController.setPlanStatus);
-router.delete('/plans/:planId', requireSuperAdmin(), AdminController.deletePlan);
-router.post('/plans/:planId/delete', requireSuperAdmin(), AdminController.deletePlan);
+router.post('/plans/update', requirePermission(PERMISSIONS.MANAGE_PLANS), AdminController.updatePlans);
+router.post('/plans/create', requirePermission(PERMISSIONS.MANAGE_PLANS), AdminController.createPlan);
+router.put('/plans/:planId', requirePermission(PERMISSIONS.MANAGE_PLANS), AdminController.updatePlanById);
+router.post('/plans/:planId/update', requirePermission(PERMISSIONS.MANAGE_PLANS), AdminController.updatePlanById);
+router.post('/plans/:planId/duplicate', requirePermission(PERMISSIONS.MANAGE_PLANS), AdminController.duplicatePlan);
+router.patch('/plans/:planId/status', requirePermission(PERMISSIONS.MANAGE_PLANS), AdminController.setPlanStatus);
+router.post('/plans/:planId/status', requirePermission(PERMISSIONS.MANAGE_PLANS), AdminController.setPlanStatus);
+router.delete('/plans/:planId', requirePermission(PERMISSIONS.DELETE_PLANS), AdminController.deletePlan);
+router.post('/plans/:planId/delete', requirePermission(PERMISSIONS.DELETE_PLANS), AdminController.deletePlan);
 router.post('/subscriptions/extend', requirePermission(PERMISSIONS.EXTEND_SUBSCRIPTION), AdminController.extendSubscription);
 router.post('/subscriptions/revoke', requirePermission(PERMISSIONS.REVOKE_SUBSCRIPTION), AdminController.revokeSubscription);
 router.get('/features', serveReactOrApi(AdminController.getFeatures, PERMISSIONS.VIEW_PLANS));
-router.post('/features/update', requireSuperAdmin(), AdminController.updateFeatures);
-router.post('/institutes/restrictions', requireSuperAdmin(), AdminController.updateInstituteRestrictions);
+router.post('/features/update', requirePermission(PERMISSIONS.MANAGE_FEATURES), AdminController.updateFeatures);
+router.post('/features/create', requirePermission(PERMISSIONS.MANAGE_FEATURES), AdminController.createFeature);
+router.delete('/features/:key', requirePermission(PERMISSIONS.MANAGE_FEATURES), AdminController.deleteFeature);
+router.post('/institutes/restrictions', requirePermission(PERMISSIONS.MANAGE_INSTITUTE_RESTRICTIONS), AdminController.updateInstituteRestrictions);
 router.post('/institutes', requirePermission(PERMISSIONS.MANAGE_INSTITUTES), AdminController.createInstitute);
 router.put('/institutes/:instituteId', requirePermission(PERMISSIONS.MANAGE_INSTITUTES), AdminController.updateInstitute);
 router.post('/institutes/:instituteId/update', requirePermission(PERMISSIONS.MANAGE_INSTITUTES), AdminController.updateInstitute);
@@ -78,11 +80,11 @@ router.post('/subscriptions/restore', requireSuperAdmin(), AdminController.resto
 router.post('/licenses/revalidate', requireSuperAdmin(), AdminController.revalidateLicense);
 router.post('/payments/reconcile', requireSuperAdmin(), AdminController.reconcilePayment);
 router.get('/app-config', serveReactOrApi(AdminController.getAppConfig, PERMISSIONS.VIEW_DASHBOARD));
-router.post('/app-config', requireSuperAdmin(), AdminController.updateAppConfig);
+router.post('/app-config', requirePermission(PERMISSIONS.MANAGE_APP_CONFIG), AdminController.updateAppConfig);
 router.get('/announcements', serveReactOrApi(AdminController.listAnnouncements, PERMISSIONS.VIEW_DASHBOARD));
-router.post('/announcements', requireSuperAdmin(), AdminController.saveAnnouncement);
-router.post('/announcements/preview', requireSuperAdmin(), AdminController.previewAnnouncement);
-router.delete('/announcements/:id', requireSuperAdmin(), AdminController.deleteAnnouncement);
+router.post('/announcements', requirePermission(PERMISSIONS.MANAGE_ANNOUNCEMENTS), AdminController.saveAnnouncement);
+router.post('/announcements/preview', requirePermission(PERMISSIONS.MANAGE_ANNOUNCEMENTS), AdminController.previewAnnouncement);
+router.delete('/announcements/:id', requirePermission(PERMISSIONS.MANAGE_ANNOUNCEMENTS), AdminController.deleteAnnouncement);
 
 // Data Import / Export (Phase 8)
 router.get('/data-transfer', serveReactOrApi(DataTransferController.getMetadata, PERMISSIONS.EXPORT_DATA));
@@ -118,10 +120,13 @@ router.get('/monitoring', requirePermission(PERMISSIONS.VIEW_DASHBOARD), Operati
 router.get('/support', serveReactOrApi(OperationsController.getSupportInstitute, PERMISSIONS.VIEW_SUPPORT));
 router.get('/support/:instituteId', requirePermission(PERMISSIONS.VIEW_SUPPORT), OperationsController.getSupportInstitute);
 router.post('/support/:instituteId/notes', requirePermission(PERMISSIONS.MANAGE_SUPPORT_NOTES), OperationsController.createSupportNote);
+router.patch('/support/:instituteId/notes/:noteId', requirePermission(PERMISSIONS.MANAGE_SUPPORT_NOTES), OperationsController.updateSupportNote);
+router.delete('/support/:instituteId/notes/:noteId', requirePermission(PERMISSIONS.MANAGE_SUPPORT_NOTES), OperationsController.deleteSupportNote);
 router.get('/backups/:instituteId', requirePermission(PERMISSIONS.VIEW_SUPPORT), OperationsController.getBackupOverview);
 router.post('/backups/:instituteId/backup', requirePermission(PERMISSIONS.MANAGE_BACKUPS), OperationsController.triggerBackup);
 router.post('/backups/:instituteId/restore', requireSuperAdmin(), OperationsController.triggerRestore);
 router.get('/jobs', requirePermission(PERMISSIONS.VIEW_DASHBOARD), OperationsController.listJobs);
+router.get('/jobs/:jobId', requirePermission(PERMISSIONS.VIEW_DASHBOARD), OperationsController.getJobDetails);
 router.post('/jobs/:jobId/retry', requirePermission(PERMISSIONS.EXPORT_DATA), OperationsController.retryJob);
 router.post('/jobs/cleanup', requirePermission(PERMISSIONS.VIEW_DASHBOARD), OperationsController.cleanupJobs);
 

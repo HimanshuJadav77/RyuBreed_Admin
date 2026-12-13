@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef, useCallback } from 'react';
 import {
   Search,
   X,
@@ -100,10 +100,15 @@ export default function DataTable({
   rowKey = (row, idx) => row?.id || row?.uid || idx,
   defaultSort = null,
   compact = false,
+  virtualizeThreshold = 50,
+  rowHeight = 44,
 }) {
   const [query, setQuery] = useState('');
   const [sortConfig, setSortConfig] = useState(defaultSort);
   const [page, setPage] = useState(1);
+  const [scrollTop, setScrollTop] = useState(0);
+  const tbodyRef = useRef(null);
+  const containerRef = useRef(null);
 
   const filteredData = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -157,6 +162,43 @@ export default function DataTable({
     () => sortedData.slice(startIndex, startIndex + pageSize),
     [sortedData, startIndex, pageSize]
   );
+
+  // Virtualization: when total rows exceed threshold, render only visible rows
+  const shouldVirtualize = useMemo(
+    () => !loading && sortedData.length > virtualizeThreshold,
+    [loading, sortedData.length, virtualizeThreshold]
+  );
+
+  const visibleRowCount = useMemo(() => {
+    if (!shouldVirtualize || !containerRef.current) return paginatedRows.length;
+    const containerHeight = containerRef.current.clientHeight;
+    return Math.min(
+      paginatedRows.length,
+      Math.ceil(containerHeight / rowHeight) + 2 // buffer
+    );
+  }, [shouldVirtualize, paginatedRows.length, rowHeight]);
+
+  const virtualStartIndex = useMemo(() => {
+    if (!shouldVirtualize) return 0;
+    return Math.max(0, Math.floor(scrollTop / rowHeight));
+  }, [shouldVirtualize, scrollTop, rowHeight]);
+
+  const virtualEndIndex = useMemo(() => {
+    if (!shouldVirtualize) return paginatedRows.length;
+    return Math.min(paginatedRows.length, virtualStartIndex + visibleRowCount);
+  }, [shouldVirtualize, paginatedRows.length, virtualStartIndex, visibleRowCount]);
+
+  const virtualRows = useMemo(() => {
+    if (!shouldVirtualize) return paginatedRows;
+    return paginatedRows.slice(virtualStartIndex, virtualEndIndex);
+  }, [shouldVirtualize, paginatedRows, virtualStartIndex, virtualEndIndex]);
+
+  const totalHeight = shouldVirtualize ? paginatedRows.length * rowHeight : 'auto';
+  const offsetY = shouldVirtualize ? virtualStartIndex * rowHeight : 0;
+
+  const handleScroll = useCallback((e) => {
+    setScrollTop(e.target.scrollTop);
+  }, []);
 
   const handleSort = (col) => {
     if (!col.sortable) return;
@@ -217,7 +259,7 @@ export default function DataTable({
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" ref={containerRef} onScroll={handleScroll}>
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-line bg-subtle/60">
@@ -259,7 +301,11 @@ export default function DataTable({
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-line">
+          <tbody
+            ref={tbodyRef}
+            className="divide-y divide-line"
+            style={{ height: totalHeight, transform: shouldVirtualize ? `translateY(${offsetY}px)` : undefined }}
+          >
             {loading ? (
               Array.from({ length: Math.min(pageSize, 6) }).map((_, idx) => (
                 <tr key={`skeleton-${idx}`}>
@@ -287,8 +333,9 @@ export default function DataTable({
                 </td>
               </tr>
             ) : (
-              paginatedRows.map((row, idx) => {
-                const key = typeof rowKey === 'function' ? rowKey(row, startIndex + idx) : row?.[rowKey] ?? idx;
+              virtualRows.map((row, idx) => {
+                const actualIndex = virtualStartIndex + idx;
+                const key = typeof rowKey === 'function' ? rowKey(row, startIndex + actualIndex) : row?.[rowKey] ?? actualIndex;
                 return (
                   <tr
                     key={key}
@@ -296,6 +343,7 @@ export default function DataTable({
                     className={`transition-colors duration-100 hover:bg-hover/65 ${
                       onRowClick ? 'cursor-pointer' : ''
                     }`}
+                    style={{ height: shouldVirtualize ? `${rowHeight}px` : undefined }}
                   >
                     {columns.map((col) => (
                       <td
@@ -308,7 +356,7 @@ export default function DataTable({
                             : 'text-left'
                         } ${col.cellClassName || ''}`}
                       >
-                        {col.render ? col.render(row, startIndex + idx) : row?.[col.key] ?? '—'}
+                        {col.render ? col.render(row, startIndex + actualIndex) : row?.[col.key] ?? '—'}
                       </td>
                     ))}
                   </tr>

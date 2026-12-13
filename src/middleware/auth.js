@@ -90,40 +90,38 @@ export async function verifyAdminAuthorization(uid, db = null, email = null) {
       }
     }
 
-    if (data && data.active === false) {
+    // Require active Firestore admin record - no silent bootstrap bypass
+    if (!data || data.active !== true) {
       return {
         authorized: false,
-        revoked: true,
-        reason: 'Administrator access has been revoked',
+        reason: data?.active === false ? 'Administrator access has been revoked' : 'User is not an active administrator in Firestore',
       };
     }
 
-    const normalizedRole = data ? normalizeAdminRole(data.role) : null;
+    const normalizedRole = normalizeAdminRole(data.role);
+    if (!normalizedRole) {
+      return { authorized: false, reason: 'Administrator record has invalid or missing role' };
+    }
 
-    if (data && data.active === true && normalizedRole) {
-      const isSuper = normalizedRole === 'super_admin';
-      return {
-        authorized: true,
-        role: normalizedRole,
+    const isSuper = normalizedRole === 'super_admin';
+    return {
+      authorized: true,
+      role: normalizedRole,
+      isSuperAdmin: isSuper,
+      permissions: resolvePermissionsForRole(normalizedRole, data.permissions, {
         isSuperAdmin: isSuper,
-        permissions: resolvePermissionsForRole(normalizedRole, data.permissions, {
-          isSuperAdmin: isSuper,
-        }),
-        method: 'firestore',
-      };
-    }
+      }),
+      method: 'firestore',
+    };
   } catch (e) {
     console.error('Admin authorization lookup error:', e?.message || e);
-    const result = {
+    // No silent bootstrap bypass - fail closed when Firestore check fails
+    return {
       authorized: false,
       lookupFailed: true,
-      reason: 'Unable to verify administrator record in Firestore.',
+      reason: 'Unable to verify administrator record in Firestore. Check Firestore connectivity and admin_users collection.',
     };
-    console.warn('[AUTH] Firestore lookup failed for admin authorization', { uid, error: e?.message || e });
-    return result;
   }
-
-  return { authorized: false, reason: 'User is not an active administrator' };
 }
 
 export async function requireAdminSession(req, res, next) {

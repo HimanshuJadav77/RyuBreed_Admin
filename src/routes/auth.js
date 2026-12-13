@@ -32,8 +32,11 @@ router.post('/login', loginRateLimiter, async (req, res) => {
   try {
     const auth = req.auth || getAuth();
     // Cryptographically verify Firebase ID token against Google's public JWKS certificates.
-    // checkRevoked is false so authentication operates purely from .env via dotenv.
-    const decoded = await auth.verifyIdToken(idToken.trim(), false);
+    // When Admin SDK is available with credentials (FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY),
+    // enable checkRevoked:true to reject tokens revoked due to password change, disable, etc.
+    // Falls back to checkRevoked=false when running without Admin SDK credentials.
+    const hasAdminSdk = Boolean(process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY);
+    const decoded = await auth.verifyIdToken(idToken.trim(), hasAdminSdk);
 
     // Verify administrator authorization BEFORE creating an authenticated session
     const authResult = await verifyAdminAuthorization(decoded.uid, req.db, decoded.email);
@@ -47,7 +50,7 @@ router.post('/login', loginRateLimiter, async (req, res) => {
     }
 
     // Regenerate session to eliminate session fixation vulnerability
-    const prevCsrf = req.session.csrfToken;
+    // Rotate CSRF token on login to prevent fixation
     req.session.regenerate((err) => {
       if (err) {
         return res.status(500).render('login', {
@@ -55,7 +58,7 @@ router.post('/login', loginRateLimiter, async (req, res) => {
         });
       }
 
-      req.session.csrfToken = prevCsrf;
+      req.session.csrfToken = crypto.randomBytes(32).toString('hex');
       // Store only verified administrator identity and authorization details
       // Firebase ID token is intentionally NOT stored in session
       req.session.adminUser = {

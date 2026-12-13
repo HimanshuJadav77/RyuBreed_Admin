@@ -61,20 +61,20 @@ app.use(
     cookie: {
       httpOnly: true,
       secure: isProd,
-      sameSite: 'lax',
+      sameSite: isProd ? 'strict' : 'lax',
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7-day persistent session across restarts
+      // __Host- prefix requires Secure, Path=/, and no Domain attribute
+      path: '/',
     },
   })
 );
 
-// Allow session cookies inside cross-site HTTPS iframes (e.g. embedded preview)
+// Prevent session cookie modification in production (enforce strict sameSite)
 app.use((req, res, next) => {
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  const isHttps = req.secure || forwardedProto === 'https';
-  if (isHttps && req.session?.cookie) {
+  if (isProd && req.session?.cookie) {
+    req.session.cookie.sameSite = 'strict';
     req.session.cookie.secure = true;
-    req.session.cookie.sameSite = 'none';
-    req.session.cookie.partitioned = true;
+    req.session.cookie.path = '/';
   }
   next();
 });
@@ -82,13 +82,18 @@ app.use((req, res, next) => {
 app.use(csrfProtection);
 
 // Expose public Firebase configuration for client-side Web Auth initialization
+// FIREBASE_WEB_API_KEY is required - no hardcoded fallback for security
 app.use((req, res, next) => {
   const projectId = process.env.FIREBASE_PROJECT_ID || 'ryubreedacedemia';
+  const apiKey = process.env.FIREBASE_WEB_API_KEY;
+  if (!apiKey) {
+    console.error('[CONFIG] FIREBASE_WEB_API_KEY is not set in environment');
+  }
   res.locals.firebaseConfig = {
-    apiKey: process.env.FIREBASE_WEB_API_KEY || 'AIzaSyBsG0VS71b_KGFVyIT7opiG0mDryMB2J3s',
+    apiKey: apiKey || undefined, // Explicit undefined to surface missing config in client
     authDomain: process.env.FIREBASE_AUTH_DOMAIN || `${projectId}.firebaseapp.com`,
     projectId: projectId,
-    appId: process.env.FIREBASE_WEB_APP_ID || '1:146486700881:web:96cece96029fa995464170',
+    appId: process.env.FIREBASE_WEB_APP_ID,
   };
   next();
 });
@@ -103,14 +108,24 @@ app.get('/api/session', (req, res) => {
   });
 });
 
-// React SPA routes
-app.get(['/console', '/console/*', '/app', '/app/*'], (req, res) => {
-  res.sendFile(path.join(__dirname, '../public/dist/index.html'));
-});
-
+// API routes (mounted before SPA catch-all)
 app.use('/api', adminRoutes);
 app.use('/auth', authRoutes);
-app.use('/', adminRoutes);
+
+// React SPA catch-all middleware - must be LAST to avoid shadowing API routes
+// Legacy EJS routes restricted to explicit /auth/login only (no shadowing of React SPA)
+app.use((req, res, next) => {
+  // Only serve SPA for GET requests
+  if (req.method !== 'GET') {
+    return next();
+  }
+  // Skip API routes, auth routes, static assets, and health check
+  if (req.path.startsWith('/api/') || req.path.startsWith('/auth/') || req.path.startsWith('/public/') || req.path.startsWith('/assets/') || req.path === '/health') {
+    return next();
+  }
+  // Serve React SPA
+  res.sendFile(path.join(__dirname, '../public/dist/index.html'));
+});
 
 if (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
   app.listen(PORT, '0.0.0.0', () => {

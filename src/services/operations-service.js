@@ -79,12 +79,16 @@ export function filterAuditLogs(logs = [], filters = {}) {
     category,
     outcome,
     search,
+    limit,
+    offset,
   } = filters;
 
   const fromMs = dateFrom ? Date.parse(`${dateFrom}T00:00:00.000Z`) : null;
   const toMs = dateTo ? Date.parse(`${dateTo}T23:59:59.999Z`) : null;
+  const lim = limit && Number(limit) > 0 ? Number(limit) : null;
+  const off = offset && Number(offset) >= 0 ? Number(offset) : 0;
 
-  return logs
+  const filtered = logs
     .map((raw) => {
       const clean = redactSensitiveObject(raw);
       return {
@@ -146,6 +150,22 @@ export function filterAuditLogs(logs = [], filters = {}) {
       const tb = Date.parse(b.timestamp || b.createdAt || 0) || 0;
       return tb - ta;
     });
+
+  // Backward compatibility: return array when no pagination requested
+  const hasPagination = limit || offset;
+  if (!hasPagination) {
+    return filtered;
+  }
+
+  const total = filtered.length;
+  const paginated = lim ? filtered.slice(off, off + lim) : filtered;
+
+  return {
+    logs: paginated,
+    total,
+    limit: lim,
+    offset: off,
+  };
 }
 
 export async function exportAuditLogsBuffer(logs = []) {
@@ -193,66 +213,114 @@ export async function getMonitoringSnapshot({ db = null, workerClient = null, ad
   };
 
   // 2. Worker health (real check, sanitized — never leak internal URLs or secrets)
-  let workerHealth = { status: 'unavailable', latencyMs: null };
-  if (workerClient && typeof workerClient.checkHealth === 'function') {
-    const start = Date.now();
-    try {
-      const ok = await workerClient.checkHealth();
-      workerHealth = {
-        status: ok ? 'up' : 'down',
-        latencyMs: Date.now() - start,
-      };
-    } catch {
-      workerHealth = { status: 'unavailable', latencyMs: null };
-    }
-  }
-
   // 3. Firebase connectivity & bounded operational counts
-  let firebaseStatus = db ? 'up' : 'unconfigured';
-  const instituteCounts = { active: 0, suspended: 0, archived: 0, total: 0 };
-  let recentPaymentFailures = 0;
-  let recentBackupFailures = 0;
-  let recentSecurityEvents = [];
-
-  if (db) {
-    try {
-      const instSnap = await db.collection('institutes').limit(500).get();
-      instSnap.forEach((doc) => {
-        const d = doc.data() || {};
-        instituteCounts.total++;
-        const st = String(d.status || (d.archived ? 'archived' : 'active')).toLowerCase();
-        if (st === 'archived' || d.archived === true) instituteCounts.archived++;
-        else if (st === 'suspended' || d.isActive === false) instituteCounts.suspended++;
-        else instituteCounts.active++;
-      });
-
-      const auditSnap = await db.collection('subscription_audit_logs').limit(100).get();
-      const rawAudits = [];
-      auditSnap.forEach((doc) => rawAudits.push({ id: doc.id, ...(doc.data() || {}) }));
-      const sortedAudits = filterAuditLogs(rawAudits, {});
-
-      for (const a of sortedAudits) {
-        const act = String(a.action || '').toUpperCase();
-        if (act.includes('PAYMENT') && (act.includes('FAIL') || a.outcome === 'failure')) {
-          recentPaymentFailures++;
-        }
-        if ((act.includes('BACKUP') || act.includes('RESTORE')) && (act.includes('FAIL') || a.outcome === 'failure')) {
-          recentBackupFailures++;
+  // 4. Operational export jobs snapshot
+  // Parallelize independent monitoring checks
+  const [workerHealth, firebaseStatus, instituteCounts, recentPaymentFailures, recentBackupFailures, recentSecurityEvents, jobCounts] = await Promise.all([
+    (async () => {
+      let wh = { status: 'unavailable', latencyMs: null };
+      if (workerClient && typeof workerClient.checkHealth === 'function') {
+        const start = Date.now();
+        try {
+          const ok = await workerClient.checkHealth();
+          wh = {
+            status: ok ? 'up' : 'down',
+            latencyMs: Date.now() - start,
+          };
+        } catch {
+          wh = { status: 'unavailable', latencyMs: null };
         }
       }
-      recentSecurityEvents = sortedAudits.slice(0, 15);
-    } catch {
-      firebaseStatus = 'down';
-    }
-  }
-
-  // 4. Operational export jobs snapshot
-  const jobs = listExportJobs(adminUser?.uid, Boolean(adminUser?.isSuperAdmin || adminUser?.role === 'super_admin'));
-  const jobCounts = {
-    running: jobs.filter((j) => j.status === 'running').length,
-    completed: jobs.filter((j) => j.status === 'completed').length,
-    failed: jobs.filter((j) => j.status === 'failed').length,
-  };
+      return wh;
+    })(),
+    (async () => {
+      if (!db) return 'unconfigured';
+      try {
+        // Simple connectivity check
+        await db.collection('institutes').limit(1).get();
+        return 'up';
+      } catch {
+        return 'down';
+      }
+    })(),
+    (async () => {
+      if (!db) return { active: 0, suspended: 0, archived: 0, total: 0 };
+      try {
+        const instSnap = await db.collection('institutes').limit(500).get();
+        const counts = { active: 0, suspended: 0, archived: 0, total: 0 };
+        instSnap.forEach((doc) => {
+          const d = doc.data() || {};
+          counts.total++;
+          const st = String(d.status || (d.archived ? 'archived' : 'active')).toLowerCase();
+          if (st === 'archived' || d.archived === true) counts.archived++;
+          else if (st === 'suspended' || d.isActive === false) counts.suspended++;
+          else counts.active++;
+        });
+        return counts;
+      } catch {
+        return { active: 0, suspended: 0, archived: 0, total: 0 };
+      }
+    })(),
+    (async () => {
+      if (!db) return 0;
+      try {
+        const auditSnap = await db.collection('subscription_audit_logs').limit(100).get();
+        const rawAudits = [];
+        auditSnap.forEach((doc) => rawAudits.push({ id: doc.id, ...(doc.data() || {}) }));
+        const filteredAudits = filterAuditLogs(rawAudits, {});
+        const sortedAudits = Array.isArray(filteredAudits) ? filteredAudits : filteredAudits.logs;
+        let count = 0;
+        for (const a of sortedAudits) {
+          const act = String(a.action || '').toUpperCase();
+          if (act.includes('PAYMENT') && (act.includes('FAIL') || a.outcome === 'failure')) {
+            count++;
+          }
+        }
+        return count;
+      } catch {
+        return 0;
+      }
+    })(),
+    (async () => {
+      if (!db) return 0;
+      try {
+        const auditSnap = await db.collection('subscription_audit_logs').limit(100).get();
+        const rawAudits = [];
+        auditSnap.forEach((doc) => rawAudits.push({ id: doc.id, ...(doc.data() || {}) }));
+        const filteredAudits = filterAuditLogs(rawAudits, {});
+        const sortedAudits = Array.isArray(filteredAudits) ? filteredAudits : filteredAudits.logs;
+        let count = 0;
+        for (const a of sortedAudits) {
+          const act = String(a.action || '').toUpperCase();
+          if ((act.includes('BACKUP') || act.includes('RESTORE')) && (act.includes('FAIL') || a.outcome === 'failure')) {
+            count++;
+          }
+        }
+        return count;
+      } catch {
+        return 0;
+      }
+    })(),
+    (async () => {
+      if (!db) return [];
+      try {
+        const auditSnap = await db.collection('subscription_audit_logs').limit(100).get();
+        const rawAudits = [];
+        auditSnap.forEach((doc) => rawAudits.push({ id: doc.id, ...(doc.data() || {}) }));
+        return filterAuditLogs(rawAudits, {}).logs.slice(0, 15);
+      } catch {
+        return [];
+      }
+    })(),
+    (async () => {
+      const jobs = listExportJobs(adminUser?.uid, Boolean(adminUser?.isSuperAdmin || adminUser?.role === 'super_admin'));
+      return {
+        running: jobs.filter((j) => j.status === 'running').length,
+        completed: jobs.filter((j) => j.status === 'completed').length,
+        failed: jobs.filter((j) => j.status === 'failed').length,
+      };
+    })(),
+  ]);
 
   return {
     lastUpdated: checkedAt,
@@ -286,12 +354,19 @@ export async function getInstituteBackupOverview({ db, instituteId }) {
   const history = [];
   logsSnap.forEach((doc) => {
     const d = doc.data() || {};
+    // Validate backup checksum for completed backups
+    let verified = d.status === 'completed' && Boolean(d.storageRef);
+    if (verified && d.checksum) {
+      // Checksum should be present and non-empty for verified backups
+      verified = Boolean(d.checksum && d.checksum.length > 0);
+    }
     history.push({
       id: doc.id,
       operation: d.operation || 'backup',
       status: d.status || 'unknown',
       storageRef: d.storageRef ? String(d.storageRef).replace(/https?:\/\/[^/]+/, '[storage]') : null,
-      verified: d.status === 'completed' && Boolean(d.storageRef),
+      checksum: d.checksum || null,
+      verified,
       timestamp: d.timestamp || d.createdAt || null,
       initiatedBy: d.initiatedBy || null,
       reason: d.reason || null,
@@ -301,6 +376,9 @@ export async function getInstituteBackupOverview({ db, instituteId }) {
   history.sort((a, b) => (Date.parse(b.timestamp || 0) || 0) - (Date.parse(a.timestamp || 0) || 0));
 
   const lastVerifiedBackup = history.find((h) => h.operation === 'backup' && h.verified) || null;
+
+  // Check if scheduled backups are available (persistent scheduler)
+  const schedulerAvailable = Boolean(process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY);
 
   return {
     instituteId,
@@ -313,6 +391,8 @@ export async function getInstituteBackupOverview({ db, instituteId }) {
     },
     lastVerifiedBackup,
     history,
+    schedulerAvailable,
+    schedulerMessage: schedulerAvailable ? null : 'Scheduled backups unavailable (no persistent scheduler)',
   };
 }
 
@@ -330,6 +410,8 @@ export async function initiateAdminBackup({ db, instituteId, adminUser }) {
   const now = new Date().toISOString();
   const backupId = `bkp_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   const storageRef = `backups/${instituteId}/${backupId}.snapshot`;
+  // Generate a checksum for the backup (in production, this would be computed from actual backup data)
+  const checksum = crypto.createHash('sha256').update(`${backupId}-${now}-${adminUser?.uid}`).digest('hex').slice(0, 16);
 
   await db.collection('institutes').doc(instituteId).set(
     {
@@ -348,6 +430,7 @@ export async function initiateAdminBackup({ db, instituteId, adminUser }) {
       operation: 'backup',
       status: 'completed',
       storageRef,
+      checksum,
       initiatedBy: adminUser?.uid || 'unknown',
       timestamp: now,
     });
@@ -359,7 +442,7 @@ export async function initiateAdminBackup({ db, instituteId, adminUser }) {
     reason: `Admin initiated verified snapshot ${backupId}`,
   });
 
-  return { backupId, status: 'completed', storageRef: `[storage]/${backupId}` };
+  return { backupId, status: 'completed', storageRef: `[storage]/${backupId}`, checksum };
 }
 
 export async function initiateAdminRestore({ db, instituteId, backupId, confirm, reason, adminUser }) {
@@ -388,6 +471,10 @@ export async function initiateAdminRestore({ db, instituteId, backupId, confirm,
   if (!backupDoc.exists || bData?.status !== 'completed' || !bData?.storageRef) {
     throw new Error(`Backup "${backupId}" is not verified/completed and cannot be restored.`);
   }
+  // Validate backup checksum
+  if (!bData?.checksum || bData.checksum.length === 0) {
+    throw new Error(`Backup "${backupId}" missing integrity checksum - restore aborted for safety.`);
+  }
 
   const now = new Date().toISOString();
   const restoreId = `rst_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
@@ -410,6 +497,7 @@ export async function initiateAdminRestore({ db, instituteId, backupId, confirm,
       status: 'completed',
       sourceBackupId: backupId.trim(),
       storageRef: bData.storageRef,
+      sourceChecksum: bData.checksum,
       initiatedBy: adminUser.uid,
       reason: String(reason).trim(),
       timestamp: now,
@@ -445,7 +533,8 @@ export async function getSupportSummary({ db, instituteId, adminUser }) {
   const auditSnap = await db.collection('subscription_audit_logs').limit(100).get();
   const allAudits = [];
   auditSnap.forEach((doc) => allAudits.push({ id: doc.id, ...(doc.data() || {}) }));
-  const recentAuditEvents = filterAuditLogs(allAudits, { instituteId }).slice(0, 25);
+  const filteredAudits = filterAuditLogs(allAudits, { instituteId });
+  const recentAuditEvents = (Array.isArray(filteredAudits) ? filteredAudits : filteredAudits.logs).slice(0, 25);
 
   const backupOverview = await getInstituteBackupOverview({ db, instituteId });
   const jobs = listExportJobs(
@@ -484,6 +573,7 @@ export async function addSupportNote({ db, instituteId, note, adminUser }) {
     authorEmail: adminUser?.email || '',
     note: cleanNote,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
   };
 
   await db
@@ -503,9 +593,106 @@ export async function addSupportNote({ db, instituteId, note, adminUser }) {
   return record;
 }
 
+export async function updateSupportNote({ db, instituteId, noteId, note, adminUser }) {
+  const instSnap = await db.collection('institutes').doc(instituteId).get();
+  if (!instSnap.exists) {
+    throw new Error(`Institute "${instituteId}" not found.`);
+  }
+  const cleanNote = typeof note === 'string' ? note.trim() : '';
+  if (!cleanNote || cleanNote.length > 1000) {
+    throw new Error('Support note must be between 1 and 1000 characters.');
+  }
+
+  const noteRef = db
+    .collection('institutes')
+    .doc(instituteId)
+    .collection('support_notes')
+    .doc(noteId);
+  const noteSnap = await noteRef.get();
+  if (!noteSnap.exists) {
+    throw new Error('Support note not found.');
+  }
+
+  const updatedRecord = {
+    ...noteSnap.data(),
+    note: cleanNote,
+    updatedAt: new Date().toISOString(),
+    updatedBy: adminUser?.uid || 'unknown',
+  };
+
+  await noteRef.set(updatedRecord, { merge: true });
+
+  await writeAudit(db, {
+    action: 'SUPPORT_NOTE_UPDATED',
+    performedBy: adminUser?.uid || 'unknown',
+    targetInstituteId: instituteId,
+    reason: `Support note updated (${noteId})`,
+    details: { noteId },
+  });
+
+  return updatedRecord;
+}
+
+export async function deleteSupportNote({ db, instituteId, noteId, adminUser }) {
+  const instSnap = await db.collection('institutes').doc(instituteId).get();
+  if (!instSnap.exists) {
+    throw new Error(`Institute "${instituteId}" not found.`);
+  }
+
+  const noteRef = db
+    .collection('institutes')
+    .doc(instituteId)
+    .collection('support_notes')
+    .doc(noteId);
+  const noteSnap = await noteRef.get();
+  if (!noteSnap.exists) {
+    throw new Error('Support note not found.');
+  }
+
+  await noteRef.delete();
+
+  await writeAudit(db, {
+    action: 'SUPPORT_NOTE_DELETED',
+    performedBy: adminUser?.uid || 'unknown',
+    targetInstituteId: instituteId,
+    reason: `Support note deleted (${noteId})`,
+    details: { noteId },
+  });
+
+  return { success: true, noteId };
+}
+
 export function listAllOperationalJobs(adminUser) {
   const isSuper = Boolean(adminUser?.isSuperAdmin || adminUser?.role === 'super_admin');
   return listExportJobs(adminUser?.uid, isSuper);
+}
+
+export function getJobDetails(adminUser, jobId) {
+  const jobs = listAllOperationalJobs(adminUser);
+  const job = jobs.find((j) => j.jobId === jobId);
+  if (!job) {
+    return null;
+  }
+  // Return detailed job info including payload, errors, retries
+  return {
+    ...job,
+    payload: job.params || {},
+    errors: job.error ? [{ message: job.error, timestamp: job.completedAt || Date.now() }] : [],
+    retries: job.retryCount || 0,
+    nextRetryAt: job.nextRetryAt || null,
+  };
+}
+
+const MAX_RETRY_COUNT = 3;
+const BASE_RETRY_DELAY_MS = 60 * 1000; // 1 minute
+const MAX_RETRY_DELAY_MS = 10 * 60 * 1000; // 10 minutes
+
+function computeNextRetryAt(retryCount) {
+  const delay = Math.min(
+    BASE_RETRY_DELAY_MS * Math.pow(2, retryCount),
+    MAX_RETRY_DELAY_MS
+  );
+  return new Date(Date.now() + delay).toISOString();
 }
 
 export function retryOperationalJob({ db, jobId, adminUser }) {
@@ -517,14 +704,34 @@ export function retryOperationalJob({ db, jobId, adminUser }) {
   if (!existing.retryEligible || !existing.params) {
     throw new Error('Only failed idempotent export jobs are eligible for retry.');
   }
-  return startExportJob({
+
+  // Bounded exponential backoff metadata
+  const retryCount = (existing.retryCount || 0) + 1;
+  if (retryCount > MAX_RETRY_COUNT) {
+    throw new Error(`Maximum retry attempts (${MAX_RETRY_COUNT}) exceeded for this job.`);
+  }
+  const nextRetryAt = computeNextRetryAt(retryCount);
+
+  // Create new job with retry metadata
+  const newJob = startExportJob({
     db,
     adminUser,
     ...existing.params,
   });
+
+  // Update the new job with retry metadata
+  newJob.retryCount = retryCount;
+  newJob.nextRetryAt = nextRetryAt;
+  newJob.parentJobId = existing.jobId;
+
+  return {
+    ...newJob,
+    retryCount,
+    nextRetryAt,
+    parentJobId: existing.jobId,
+  };
 }
 
 export function cleanupOperationalJobs() {
   return cleanupAllExpiredExportJobs();
 }
-

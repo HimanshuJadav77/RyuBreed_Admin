@@ -1,4 +1,4 @@
-export const ADMIN_ROLES = ['super_admin', 'admin', 'support', 'read_only'];
+export const ADMIN_ROLES = ['super_admin', 'admin', 'billing_admin', 'support', 'read_only'];
 
 export const PERMISSIONS = {
   VIEW_DASHBOARD: 'viewDashboard',
@@ -22,6 +22,8 @@ export const PERMISSIONS = {
   VIEW_SUPPORT: 'viewSupport',
   MANAGE_SUPPORT_NOTES: 'manageSupportNotes',
   MANAGE_BACKUPS: 'manageBackups',
+  MANAGE_ANNOUNCEMENTS: 'manageAnnouncements',
+  MANAGE_APP_CONFIG: 'manageAppConfig',
 };
 
 const ALL_PERMISSIONS = Object.values(PERMISSIONS);
@@ -43,6 +45,19 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.VIEW_SUPPORT,
     PERMISSIONS.MANAGE_SUPPORT_NOTES,
     PERMISSIONS.MANAGE_BACKUPS,
+  ],
+  billing_admin: [
+    PERMISSIONS.VIEW_DASHBOARD,
+    PERMISSIONS.VIEW_INSTITUTES,
+    PERMISSIONS.VIEW_SUBSCRIPTIONS,
+    PERMISSIONS.VIEW_PLANS,
+    PERMISSIONS.VIEW_AUDIT,
+    PERMISSIONS.GRANT_TRIAL,
+    PERMISSIONS.ACTIVATE_PLAN,
+    PERMISSIONS.EXTEND_SUBSCRIPTION,
+    PERMISSIONS.MANAGE_PLANS,
+    PERMISSIONS.MANAGE_FEATURES,
+    PERMISSIONS.VIEW_SUPPORT,
   ],
   support: [
     PERMISSIONS.VIEW_DASHBOARD,
@@ -145,4 +160,3 @@ export function requireSuperAdmin() {
     return next();
   };
 }
-

@@ -120,8 +120,27 @@ export default function DataTransferView({ csrfToken, onNotify }) {
 
   const handlePreviewImport = async (event) => {
     event.preventDefault();
+    // Client-side validations
     if (!file) {
       onNotify?.('Choose an Excel (.xlsx) workbook to validate.', 'warning');
+      return;
+    }
+    // Validate file extension
+    if (!/\.xlsx$/i.test(file.name)) {
+      onNotify?.('Only .xlsx files are supported.', 'warning');
+      return;
+    }
+    // Validate file size (max 10MB client-side, server enforces 25MB)
+    const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+    if (file.size > MAX_FILE_SIZE) {
+      onNotify?.(`File size exceeds ${MAX_FILE_SIZE / (1024 * 1024)} MB limit.`, 'warning');
+      return;
+    }
+    // Validate XLSX magic bytes (PK\x03\x04)
+    const buffer = await file.slice(0, 4).arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (!(bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+      onNotify?.('Invalid .xlsx file signature. File may be corrupted or not a valid Excel workbook.', 'warning');
       return;
     }
     setPreviewing(true);

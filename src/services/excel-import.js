@@ -42,7 +42,8 @@ function parseCellValue(raw, colDef) {
 
   switch (colDef.type) {
     case 'email': {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str)) {
+      // RFC 5322 compliant email regex (simplified but robust)
+      if (!/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/.test(str)) {
         return { error: `Invalid email address "${str}"` };
       }
       return { value: str.toLowerCase() };

@@ -8,6 +8,9 @@ import {
   Play,
   Database,
   CheckCircle2,
+  Edit3,
+  AlertCircle,
+  Clock,
 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import DataTable, { StatusBadge } from '../components/DataTable';
@@ -26,6 +29,9 @@ export default function SupportView({ user, csrfToken, onNotify }) {
   const [noteText, setNoteText] = useState('');
   const [busy, setBusy] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState(null);
+  const [editingNote, setEditingNote] = useState(null);
+  const [editNoteText, setEditNoteText] = useState('');
+  const [jobDetails, setJobDetails] = useState(null);
 
   const canManageSupport = hasPermission(user, 'support.manage');
   const canRestore = hasPermission(user, 'backups.restore') || user?.role === 'super_admin';
@@ -123,11 +129,257 @@ export default function SupportView({ user, csrfToken, onNotify }) {
     if (ok) setNoteText('');
   };
 
+  const handleUpdateNote = async (event) => {
+    event.preventDefault();
+    if (!selectedInstId || !editingNote || !editNoteText.trim()) return;
+    const ok = await postAction(
+      `/api/support/${encodeURIComponent(selectedInstId)}/notes/${encodeURIComponent(editingNote.id)}`,
+      { note: editNoteText.trim() },
+      'Support note updated'
+    );
+    if (ok) {
+      setEditingNote(null);
+      setEditNoteText('');
+    }
+  };
+
+  const handleDeleteNote = async () => {
+    if (!selectedInstId || !editingNote) return;
+    const ok = await postAction(
+      `/api/support/${encodeURIComponent(selectedInstId)}/notes/${encodeURIComponent(editingNote.id)}`,
+      { _method: 'DELETE' },
+      'Support note deleted'
+    );
+    if (ok) {
+      setEditingNote(null);
+      setEditNoteText('');
+    }
+  };
+
+  const startEditNote = (note) => {
+    setEditingNote(note);
+    setEditNoteText(note.note || note.content || '');
+  };
+
+  const cancelEditNote = () => {
+    setEditingNote(null);
+    setEditNoteText('');
+  };
+
+  const fetchJobDetails = async (jobId) => {
+    try {
+      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+        credentials: 'same-origin',
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Failed to load job details');
+      }
+      setJobDetails(data.job);
+    } catch (err) {
+      onNotify?.(err.message || 'Failed to load job details', 'error');
+    }
+  };
+
+  const closeJobDetails = () => {
+    setJobDetails(null);
+  };
+
   const backups = Array.isArray(supportData?.backups) ? supportData.backups : [];
   const notes = Array.isArray(supportData?.notes) ? supportData.notes : [];
   const quotaMax = Number(supportData?.backupQuota?.max ?? supportData?.maxBackups ?? 10);
   const quotaUsed = backups.length;
   const quotaPct = quotaMax > 0 ? Math.min(100, Math.round((quotaUsed / quotaMax) * 100)) : 0;
+  const schedulerAvailable = supportData?.backupOverview?.schedulerAvailable ?? false;
+  const schedulerMessage = supportData?.backupOverview?.schedulerMessage ?? 'Scheduled backups unavailable (no persistent scheduler)';
+
+  // ==================== JOB DETAILS MODAL ====================
+  if (jobDetails) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          backLabel="Back to Jobs"
+          onBack={closeJobDetails}
+          title={`Job ${jobDetails.type || jobDetails.name || 'Job'}`}
+          meta={<StatusBadge status={jobDetails.status || 'queued'} />}
+          description={
+            <span className="inline-flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
+              <span className="font-mono tabular-nums">{formatDate(jobDetails.createdAt, true)}</span>
+              <span className="font-mono text-ink-muted">{jobDetails.id || jobDetails.jobId}</span>
+            </span>
+          }
+        />
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left: Job Summary */}
+          <div className="lg:col-span-7 space-y-5">
+            <section className="panel overflow-hidden">
+              <div className="panel-header">
+                <h2 className="text-sm font-display font-semibold text-ink">Job Summary</h2>
+              </div>
+              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <span className="text-ink-muted block">Scope</span>
+                  <span className="font-medium text-ink mt-0.5 block">{jobDetails.scope || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Categories</span>
+                  <span className="font-medium text-ink mt-0.5 block">
+                    {Array.isArray(jobDetails.categories) ? jobDetails.categories.join(', ') : '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Status</span>
+                  <span className="font-medium text-ink mt-0.5 block">
+                    <StatusBadge status={jobDetails.status || 'queued'} />
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Institutes Processed</span>
+                  <span className="font-mono text-ink mt-0.5 block">{formatNumber(jobDetails.processedInstitutes || 0)}</span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Total Rows</span>
+                  <span className="font-mono text-ink mt-0.5 block">{formatNumber(jobDetails.totalRows || 0)}</span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Created</span>
+                  <span className="font-mono text-ink mt-0.5 block">{formatDate(jobDetails.createdAt, true) || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Completed</span>
+                  <span className="font-mono text-ink mt-0.5 block">{formatDate(jobDetails.completedAt, true) || '—'}</span>
+                </div>
+                {jobDetails.stale && (
+                  <div className="sm:col-span-2 p-3 rounded-lg bg-warn/10 border border-warn/25">
+                    <span className="text-xs text-warn font-medium flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      Job appears stale (running &gt; 5 min)
+                    </span>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Retry / Backoff Info */}
+            {(jobDetails.retryCount !== undefined || jobDetails.nextRetryAt) && (
+              <section className="panel overflow-hidden">
+                <div className="panel-header">
+                  <h2 className="text-sm font-display font-semibold text-ink">Retry / Backoff</h2>
+                </div>
+                <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <span className="text-ink-muted block">Retry Count</span>
+                    <span className="font-mono text-ink mt-0.5 block">{jobDetails.retryCount ?? 0} / 3</span>
+                  </div>
+                  <div>
+                    <span className="text-ink-muted block">Next Retry At</span>
+                    <span className="font-mono text-ink mt-0.5 block">
+                      {jobDetails.nextRetryAt ? formatDate(jobDetails.nextRetryAt, true) : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-ink-muted block">Parent Job</span>
+                    <span className="font-mono text-ink-secondary mt-0.5 block">{jobDetails.parentJobId || '—'}</span>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-brand"
+                        style={{ width: `${Math.min(100, ((jobDetails.retryCount ?? 0) / 3) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* Payload */}
+            {jobDetails.payload && Object.keys(jobDetails.payload).length > 0 && (
+              <section className="panel overflow-hidden">
+                <div className="panel-header">
+                  <h2 className="text-sm font-display font-semibold text-ink">Original Payload</h2>
+                </div>
+                <pre className="p-4 text-xs font-mono text-ink-secondary overflow-x-auto max-h-80 leading-relaxed">
+                  {JSON.stringify(jobDetails.payload, null, 2)}
+                </pre>
+              </section>
+            )}
+
+            {/* Errors */}
+            {jobDetails.errors && jobDetails.errors.length > 0 && (
+              <section className="panel overflow-hidden">
+                <div className="panel-header">
+                  <h2 className="text-sm font-display font-semibold text-ink">Errors</h2>
+                </div>
+                <div className="p-4 space-y-3">
+                  {jobDetails.errors.map((err, idx) => (
+                    <div key={idx} className="p-3 rounded-lg bg-error/10 border border-error/25">
+                      <p className="text-xs text-error font-medium">{err.message || 'Unknown error'}</p>
+                      {err.timestamp && (
+                        <p className="text-[11px] text-ink-muted font-mono mt-0.5">{formatDate(err.timestamp, true)}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* Right: Row Counts & Actions */}
+          <div className="lg:col-span-5 space-y-5">
+            {jobDetails.rowCounts && Object.keys(jobDetails.rowCounts).length > 0 && (
+              <section className="panel overflow-hidden">
+                <div className="panel-header">
+                  <h2 className="text-sm font-display font-semibold text-ink">Row Counts by Category</h2>
+                </div>
+                <div className="p-5 grid grid-cols-2 gap-3">
+                  {Object.entries(jobDetails.rowCounts).map(([cat, count]) => (
+                    <div key={cat} className="p-3 rounded-lg bg-elevated border border-line">
+                      <p className="text-xs text-ink-muted">{cat}</p>
+                      <p className="text-xl font-display font-semibold tabular-nums text-ink">{formatNumber(count)}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <section className="panel overflow-hidden">
+              <div className="panel-header">
+                <h2 className="text-sm font-display font-semibold text-ink">Actions</h2>
+              </div>
+              <div className="p-5 space-y-3">
+                {String(jobDetails.status || '').toLowerCase() === 'failed' && canManageSupport && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      postAction(
+                        `/api/jobs/${encodeURIComponent(jobDetails.id || jobDetails.jobId)}/retry`,
+                        {},
+                        'Job re-queued for execution'
+                      )
+                    }
+                    className="btn btn-primary w-full"
+                  >
+                    <Play className="w-4 h-4" />
+                    Retry Job
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeJobDetails}
+                  className="btn btn-secondary w-full"
+                >
+                  Close
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -202,6 +454,13 @@ export default function SupportView({ user, csrfToken, onNotify }) {
               <HardDrive className="w-4 h-4" />
               Run Verified Backup
             </button>
+          )}
+
+          {!schedulerAvailable && selectedInstId && (
+            <div className="flex items-center gap-2 text-xs text-ink-muted px-3 py-2 rounded-lg bg-warn/10 border border-warn/25">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{schedulerMessage}</span>
+            </div>
           )}
         </div>
       </div>
@@ -281,7 +540,7 @@ export default function SupportView({ user, csrfToken, onNotify }) {
             Internal Support Notes
           </h2>
           <div className="panel overflow-hidden flex flex-col">
-            {canManageSupport && (
+            {canManageSupport && !editingNote && (
               <form onSubmit={handleAddNote} className="p-4 border-b border-line space-y-2.5">
                 <textarea
                   rows={2}
@@ -298,6 +557,36 @@ export default function SupportView({ user, csrfToken, onNotify }) {
                   >
                     <MessageSquarePlus className="w-3.5 h-3.5" />
                     Add Note
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {canManageSupport && editingNote && (
+              <form onSubmit={handleUpdateNote} className="p-4 border-b border-line space-y-2.5 bg-brand/5">
+                <textarea
+                  rows={2}
+                  value={editNoteText}
+                  onChange={(e) => setEditNoteText(e.target.value)}
+                  placeholder="Edit support note..."
+                  className="field-input text-xs"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={cancelEditNote}
+                    disabled={busy}
+                    className="btn btn-sm btn-secondary"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy || !editNoteText.trim() || !selectedInstId}
+                    className="btn btn-sm btn-primary"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Save
                   </button>
                 </div>
               </form>
@@ -321,12 +610,37 @@ export default function SupportView({ user, csrfToken, onNotify }) {
                         {n.authorEmail || n.author || n.createdBy || 'Admin'}
                       </span>
                       <span className="font-mono tabular-nums">
-                        {formatDate(n.createdAt, true)}
+                        {formatDate(n.updatedAt || n.createdAt, true)}
+                        {n.updatedAt && n.updatedAt !== n.createdAt && <span className="text-warn ml-1">(edited)</span>}
                       </span>
                     </div>
                     <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap">
                       {n.note || n.content || n.text}
                     </p>
+                    {canManageSupport && (
+                      <div className="flex items-center gap-2 mt-2">
+                        <button
+                          type="button"
+                          onClick={() => startEditNote(n)}
+                          disabled={busy}
+                          className="btn btn-sm btn-ghost px-2"
+                          aria-label="Edit note"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditNote(n)}
+                          disabled={busy}
+                          className="btn btn-sm btn-ghost text-danger px-2"
+                          aria-label="Delete note"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))
               )}
@@ -385,29 +699,67 @@ export default function SupportView({ user, csrfToken, onNotify }) {
               ),
             },
             {
+              key: 'retryInfo',
+              label: 'Retries',
+              render: (row) => {
+                const rc = row.retryCount ?? 0;
+                if (rc === 0) return <span className="text-xs text-ink-muted">—</span>;
+                return (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-mono text-ink-secondary">
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {rc} / 3
+                    {row.nextRetryAt && (
+                      <span className="text-ink-muted">· Next: {formatDate(row.nextRetryAt, true)}</span>
+                    )}
+                  </span>
+                );
+              },
+            },
+            {
               key: 'actions',
               label: '',
               align: 'right',
               render: (row) =>
                 canManageSupport && String(row.status || '').toLowerCase() === 'failed' ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        postAction(
+                          `/api/jobs/${encodeURIComponent(row.id || row.jobId)}/retry`,
+                          {},
+                          'Job re-queued for execution'
+                        )
+                      }
+                      className="btn btn-sm btn-secondary"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => fetchJobDetails(row.id || row.jobId)}
+                      className="btn btn-sm btn-ghost px-2"
+                      aria-label="View job details"
+                    >
+                      <Database className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : String(row.status || '').toLowerCase() === 'completed' ? (
+                  <CheckCircle2 className="w-4 h-4 text-ok inline-block" />
+                ) : (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() =>
-                      postAction(
-                        `/api/jobs/${encodeURIComponent(row.id || row.jobId)}/retry`,
-                        {},
-                        'Job re-queued for execution'
-                      )
-                    }
-                    className="btn btn-sm btn-secondary"
+                    onClick={() => fetchJobDetails(row.id || row.jobId)}
+                    className="btn btn-sm btn-ghost px-2"
+                    aria-label="View job details"
                   >
-                    <Play className="w-3.5 h-3.5" />
-                    Retry
+                    <Database className="w-3.5 h-3.5" />
                   </button>
-                ) : String(row.status || '').toLowerCase() === 'completed' ? (
-                  <CheckCircle2 className="w-4 h-4 text-ok inline-block" />
-                ) : null,
+                ),
             },
           ]}
           data={jobs}
@@ -437,6 +789,19 @@ export default function SupportView({ user, csrfToken, onNotify }) {
         variant="danger"
         loading={busy}
       />
+
+      {editingNote && (
+        <ConfirmDialog
+          isOpen={true}
+          onClose={cancelEditNote}
+          onConfirm={handleDeleteNote}
+          title="Delete Support Note"
+          message={`Delete this support note? This action cannot be undone.`}
+          confirmLabel="Delete"
+          variant="danger"
+          loading={busy}
+        />
+      )}
     </div>
   );
 }

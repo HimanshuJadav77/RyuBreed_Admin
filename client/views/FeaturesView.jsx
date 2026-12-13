@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Save, ToggleLeft, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Save, ToggleLeft, AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import MetricCard from '../components/MetricCard';
 import DataTable, { StatusBadge } from '../components/DataTable';
+import Modal, { ConfirmDialog } from '../components/Modal';
 import { hasPermission } from '../utils/rbac';
 import { formatNumber } from '../utils/format';
 
@@ -22,6 +23,9 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
     category: 'core',
   });
   const [saving, setSaving] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
   const canManage = hasPermission(user, 'features.manage');
 
@@ -110,6 +114,85 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
       onNotify?.(err.message || 'Unable to save feature', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCreate = async (event) => {
+    event.preventDefault();
+    if (!form.key.trim() || !form.name.trim()) {
+      onNotify?.('Feature key and name are required.', 'warning');
+      return;
+    }
+    if (!/^[a-z][a-z0-9_]*$/.test(form.key.trim())) {
+      onNotify?.('Feature key must be lowercase alphanumeric with underscores only.', 'warning');
+      return;
+    }
+    if (form.minAppVersion.trim() && !SEMVER_REGEX.test(form.minAppVersion.trim())) {
+      onNotify?.('Minimum app version must follow semver format (e.g. 2.4.0).', 'warning');
+      return;
+    }
+
+    setActionLoading(true);
+    try {
+      const res = await fetch('/api/features/create', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-csrf-token': csrfToken || '',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          key: form.key.trim(),
+          name: form.name.trim(),
+          description: form.description.trim(),
+          enabled: form.enabled,
+          globallyEnabled: form.enabled,
+          minAppVersion: form.minAppVersion.trim() || null,
+          category: form.category,
+          _csrf: csrfToken,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Failed to create feature');
+      }
+      onNotify?.(`Created feature "${form.name}"`, 'success');
+      setCreateOpen(false);
+      setForm({ key: '', name: '', description: '', enabled: true, minAppVersion: '', category: 'core' });
+      await fetchFeatures();
+    } catch (err) {
+      onNotify?.(err.message || 'Unable to create feature', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteConfirm) return;
+    setActionLoading(true);
+    try {
+      const res = await fetch(`/api/features/${encodeURIComponent(deleteConfirm)}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-csrf-token': csrfToken || '',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({ _csrf: csrfToken }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Delete failed');
+      }
+      onNotify?.('Feature deleted successfully', 'success');
+      setDeleteConfirm(null);
+      await fetchFeatures();
+    } catch (err) {
+      onNotify?.(err.message || 'Failed to delete feature', 'error');
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -232,15 +315,30 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
         title="Feature Flags"
         description="Global capability switches and minimum mobile app version constraints."
         actions={
-          <button
-            type="button"
-            onClick={fetchFeatures}
-            disabled={loading}
-            className="btn btn-md btn-secondary"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={fetchFeatures}
+              disabled={loading}
+              className="btn btn-md btn-secondary"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => {
+                  setForm({ key: '', name: '', description: '', enabled: true, minAppVersion: '', category: 'core' });
+                  setCreateOpen(true);
+                }}
+                className="btn btn-md btn-primary"
+              >
+                <Plus className="w-4 h-4" />
+                New Feature
+              </button>
+            )}
+          </>
         }
       />
 
@@ -309,18 +407,42 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
             key: 'actions',
             label: '',
             align: 'right',
-            render: (row) => (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openConfig(row);
-                }}
-                className="btn btn-sm btn-secondary"
-              >
-                Configure
-              </button>
-            ),
+            render: (row) =>
+              canManage ? (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openConfig(row);
+                    }}
+                    className="btn btn-sm btn-secondary"
+                  >
+                    Configure
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeleteConfirm(row.feature_id || row.key || row.id);
+                    }}
+                    className="btn btn-sm btn-ghost text-danger"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openConfig(row);
+                  }}
+                  className="btn btn-sm btn-secondary"
+                >
+                  Configure
+                </button>
+              ),
           },
         ]}
         data={filtered}
@@ -343,6 +465,104 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
             ))}
           </div>
         }
+      />
+
+      {/* Create Feature Modal */}
+      <Modal
+        isOpen={createOpen}
+        onClose={() => { setCreateOpen(false); setForm({ key: '', name: '', description: '', enabled: true, minAppVersion: '', category: 'core' }); }}
+        title="Create Feature Flag"
+        description="Define a new global capability switch with optional minimum app version."
+        size="md"
+        footer={
+          <>
+            <button type="button" onClick={() => { setCreateOpen(false); setForm({ key: '', name: '', description: '', enabled: true, minAppVersion: '', category: 'core' }); }} className="btn btn-md btn-secondary">Cancel</button>
+            <button type="button" onClick={handleCreate} disabled={actionLoading} className="btn btn-md btn-primary">{actionLoading ? 'Creating...' : 'Create Feature'}</button>
+          </>
+        }
+      >
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label className="field-label">Feature Key *</label>
+            <input
+              type="text"
+              value={form.key}
+              onChange={(e) => setForm((f) => ({ ...f, key: e.target.value.toLowerCase() }))}
+              placeholder="e.g., advanced_analytics"
+              className="field-input font-mono text-xs"
+            />
+            <p className="text-xs text-ink-muted mt-1">Lowercase alphanumeric with underscores only</p>
+          </div>
+          <div>
+            <label className="field-label">Display Name *</label>
+            <input
+              type="text"
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="Advanced Analytics"
+              className="field-input"
+            />
+          </div>
+          <div>
+            <label className="field-label">Description</label>
+            <textarea
+              rows={3}
+              value={form.description}
+              onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+              placeholder="Optional description of this feature"
+              className="field-input"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="field-label">Category</label>
+              <input
+                type="text"
+                value={form.category}
+                onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
+                className="field-input"
+                placeholder="core"
+              />
+            </div>
+            <div>
+              <label className="field-label">Min App Version (Semver)</label>
+              <input
+                type="text"
+                value={form.minAppVersion}
+                onChange={(e) => setForm((f) => ({ ...f, minAppVersion: e.target.value }))}
+                placeholder="e.g. 2.1.0"
+                className="field-input font-mono text-xs"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-ink">Global Availability</p>
+              <p className="text-xs text-ink-secondary mt-0.5">
+                Controls whether this capability is active across all eligible institutes.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setForm((f) => ({ ...f, enabled: !f.enabled }))}
+              className={`btn btn-sm ${form.enabled ? 'btn-ok' : 'btn-danger'}`}
+            >
+              {form.enabled ? 'Enabled Globally' : 'Disabled Globally'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Confirm Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(deleteConfirm)}
+        onClose={() => setDeleteConfirm(null)}
+        onConfirm={handleDelete}
+        title="Delete Feature Flag"
+        message="Are you sure you want to delete this feature flag? This will remove it globally and cannot be undone."
+        confirmLabel="Delete"
+        variant="danger"
+        loading={actionLoading}
       />
     </div>
   );

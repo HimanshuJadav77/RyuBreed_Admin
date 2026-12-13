@@ -231,8 +231,17 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
 
   const handleCreateInstitute = async (event) => {
     event.preventDefault();
+    // Client-side validations
     if (!createForm.name.trim()) {
       onNotify?.('Institute name is required.', 'warning');
+      return;
+    }
+    if (createForm.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(createForm.email.trim())) {
+      onNotify?.('Invalid email format.', 'warning');
+      return;
+    }
+    if (createForm.phone && !/^[\+]?[\d\s\-\(\)]{10,}$/.test(createForm.phone.trim())) {
+      onNotify?.('Phone number must be at least 10 digits.', 'warning');
       return;
     }
     const result = await postAction('/api/institutes', createForm, 'Institute created successfully');
@@ -245,6 +254,19 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
   const handleSaveProfile = async (event) => {
     event.preventDefault();
     if (!selectedInstitute) return;
+    // Client-side validations
+    if (!profileForm.name.trim()) {
+      onNotify?.('Institute name is required.', 'warning');
+      return;
+    }
+    if (profileForm.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profileForm.email.trim())) {
+      onNotify?.('Invalid email format.', 'warning');
+      return;
+    }
+    if (profileForm.phone && !/^[\+]?[\d\s\-\(\)]{10,}$/.test(profileForm.phone.trim())) {
+      onNotify?.('Phone number must be at least 10 digits.', 'warning');
+      return;
+    }
     setSavingProfile(true);
     await postAction(
       `/api/institutes/${encodeURIComponent(selectedInstitute.id)}/update`,

@@ -217,8 +217,41 @@ export default function PlansView({ user, csrfToken, onNotify }) {
 
   const handleSavePlan = async (event) => {
     event.preventDefault();
+    // Client-side validations
     if (!form.name.trim()) {
       onNotify?.('Plan name is required.', 'warning');
+      return;
+    }
+    if (!form.id.trim() && mode === 'create') {
+      onNotify?.('Plan ID (slug) is required for new plans.', 'warning');
+      return;
+    }
+    if (form.id.trim() && !/^[a-z][a-z0-9_]*$/.test(form.id.trim())) {
+      onNotify?.('Plan ID must be lowercase alphanumeric with underscores only.', 'warning');
+      return;
+    }
+    if (Number(form.price) < 0) {
+      onNotify?.('Price must be a non-negative number.', 'warning');
+      return;
+    }
+    if (Number(form.durationDays) < 1) {
+      onNotify?.('Duration must be at least 1 day.', 'warning');
+      return;
+    }
+    if (Number(form.trialDays) < 0) {
+      onNotify?.('Trial period cannot be negative.', 'warning');
+      return;
+    }
+    if (!form.unlimitedStudents && Number(form.maxStudents) < 0) {
+      onNotify?.('Max students must be non-negative (or enable Unlimited).', 'warning');
+      return;
+    }
+    if (!form.unlimitedStaff && Number(form.maxStaff) < 0) {
+      onNotify?.('Max staff must be non-negative (or enable Unlimited).', 'warning');
+      return;
+    }
+    if (!form.unlimitedBatches && Number(form.maxBatches) < 0) {
+      onNotify?.('Max batches must be non-negative (or enable Unlimited).', 'warning');
       return;
     }
 

@@ -366,11 +366,15 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
                 type="button"
                 disabled={busy}
                 onClick={async () => {
+                  const subscriptionId = selectedSub.id || selectedSub.subscriptionId;
+                  if (!subscriptionId) {
+                    onNotify?.('Subscription ID not found for this record', 'error');
+                    return;
+                  }
                   const ok = await postAction(
                     '/api/subscriptions/extend',
                     {
-                      instituteId: instId,
-                      extraDays: Number(extendDays) || 30,
+                      subscriptionId,
                       days: Number(extendDays) || 30,
                       reason: extendReason || 'Admin extension',
                     },

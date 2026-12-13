@@ -4,6 +4,8 @@ import { WorkerApiClient } from '../services/worker-api.js';
 const workerClient = new WorkerApiClient();
 import {
   addSupportNote,
+  updateSupportNote,
+  deleteSupportNote,
   cleanupOperationalJobs,
   exportAuditLogsBuffer,
   filterAuditLogs,
@@ -13,6 +15,7 @@ import {
   initiateAdminBackup,
   initiateAdminRestore,
   listAllOperationalJobs,
+  getJobDetails,
   retryOperationalJob,
 } from '../services/operations-service.js';
 
@@ -37,11 +40,13 @@ export const OperationsController = {
   async getFilteredAuditLogs(req, res) {
     try {
       const rawLogs = await loadAuditLogsSource(req);
-      const filtered = filterAuditLogs(rawLogs, req.query || {});
+      const { logs, total, limit, offset } = filterAuditLogs(rawLogs, req.query || {});
       return res.json({
         success: true,
-        logs: filtered,
-        total: filtered.length,
+        logs,
+        total,
+        limit,
+        offset,
         user: req.session.adminUser,
       });
     } catch (err) {
@@ -52,8 +57,8 @@ export const OperationsController = {
   async exportAuditLogs(req, res) {
     try {
       const rawLogs = await loadAuditLogsSource(req);
-      const filtered = filterAuditLogs(rawLogs, req.query || {});
-      const buffer = await exportAuditLogsBuffer(filtered);
+      const { logs } = filterAuditLogs(rawLogs, req.query || {});
+      const buffer = await exportAuditLogsBuffer(logs);
       res.setHeader(
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -124,6 +129,41 @@ export const OperationsController = {
     }
   },
 
+  async updateSupportNote(req, res) {
+    try {
+      const instituteId = String(req.params.instituteId || '').trim();
+      const noteId = String(req.params.noteId || '').trim();
+      const db = req.db || getFirestore();
+      const note = await updateSupportNote({
+        db,
+        instituteId,
+        noteId,
+        note: req.body?.note,
+        adminUser: req.session.adminUser,
+      });
+      return res.json({ success: true, note });
+    } catch (err) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
+  },
+
+  async deleteSupportNote(req, res) {
+    try {
+      const instituteId = String(req.params.instituteId || '').trim();
+      const noteId = String(req.params.noteId || '').trim();
+      const db = req.db || getFirestore();
+      const result = await deleteSupportNote({
+        db,
+        instituteId,
+        noteId,
+        adminUser: req.session.adminUser,
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
+  },
+
   async getBackupOverview(req, res) {
     try {
       const instituteId = String(req.params.instituteId || '').trim();
@@ -176,6 +216,19 @@ export const OperationsController = {
     });
   },
 
+  async getJobDetails(req, res) {
+    try {
+      const jobId = String(req.params.jobId || '').trim();
+      const job = getJobDetails(req.session.adminUser, jobId);
+      if (!job) {
+        return res.status(404).json({ success: false, error: 'Job not found or access denied.' });
+      }
+      return res.json({ success: true, job });
+    } catch (err) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
+  },
+
   retryJob(req, res) {
     try {
       const db = req.db || getFirestore();
@@ -184,7 +237,7 @@ export const OperationsController = {
         jobId: req.params.jobId,
         adminUser: req.session.adminUser,
       });
-      return res.json({ success: true, jobId: job.jobId, status: job.status });
+      return res.json({ success: true, job });
     } catch (err) {
       return res.status(400).json({ success: false, error: err.message });
     }

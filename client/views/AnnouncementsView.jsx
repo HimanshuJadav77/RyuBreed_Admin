@@ -132,12 +132,37 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
 
   const handlePublish = async (event) => {
     event.preventDefault();
+    // Client-side validations
     if (!form.title.trim() || !form.message.trim()) {
       onNotify?.('Title and message body are required.', 'warning');
       return;
     }
+    if (form.title.trim().length > 200) {
+      onNotify?.('Title must be 200 characters or less.', 'warning');
+      return;
+    }
+    if (form.message.trim().length > 5000) {
+      onNotify?.('Message body must be 5000 characters or less.', 'warning');
+      return;
+    }
+    if (form.audienceType === 'plan' && !form.targetPlanId) {
+      onNotify?.('Select a target plan for plan-specific announcements.', 'warning');
+      return;
+    }
+    if (form.audienceType === 'selected' && form.targetInstituteIds.length === 0) {
+      onNotify?.('Select at least one institute for targeted announcements.', 'warning');
+      return;
+    }
     if (form.sendMode === 'scheduled' && !form.startsAt) {
       onNotify?.('Choose a start date and time for scheduled announcements.', 'warning');
+      return;
+    }
+    if (form.sendMode === 'scheduled' && form.endsAt && new Date(form.endsAt) <= new Date(form.startsAt)) {
+      onNotify?.('End date must be after start date.', 'warning');
+      return;
+    }
+    if (form.actionUrl && !/^https?:\/\//.test(form.actionUrl.trim())) {
+      onNotify?.('Action URL must be a valid HTTP/HTTPS URL.', 'warning');
       return;
     }
 

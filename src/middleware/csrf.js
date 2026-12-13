@@ -2,6 +2,7 @@ import crypto from 'crypto';
 
 /**
  * Lightweight, session-backed CSRF protection middleware without third-party dependencies.
+ * Production hardening: strict token validation, secure cookie attributes, and double-submit pattern.
  */
 export function csrfProtection(req, res, next) {
   if (!req.session) {
@@ -28,7 +29,12 @@ export function csrfProtection(req, res, next) {
     req.headers['x-csrf-token'] ||
     req.headers['csrf-token'];
 
-  if (!submittedToken || submittedToken !== req.session.csrfToken) {
+  // Production hardening: constant-time comparison to prevent timing attacks
+  const isValid = submittedToken &&
+    submittedToken.length === req.session.csrfToken.length &&
+    crypto.timingSafeEqual(Buffer.from(submittedToken), Buffer.from(req.session.csrfToken));
+
+  if (!isValid) {
     const expectsJson =
       req.xhr ||
       req.headers?.accept?.includes('application/json') ||

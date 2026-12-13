@@ -17,64 +17,7 @@ import {
   retryOperationalJob,
 } from '../src/services/operations-service.js';
 import { OperationsController } from '../src/controllers/operations-controller.js';
-
-function createMockDb(initial = {}) {
-  const store = new Map();
-  for (const [k, v] of Object.entries(initial)) store.set(k, { ...v });
-
-  function makeCollection(prefix) {
-    const getDocs = () => {
-      const docs = [];
-      for (const [path, data] of store.entries()) {
-        if (!path.startsWith(`${prefix}/`)) continue;
-        const rest = path.slice(prefix.length + 1);
-        if (rest.includes('/')) continue;
-        docs.push({ id: rest, exists: true, data: () => ({ ...data }) });
-      }
-      return docs;
-    };
-    const buildQuery = (lim = null) => ({
-      limit(n) {
-        return buildQuery(n);
-      },
-      async get() {
-        let docs = getDocs();
-        if (lim !== null) docs = docs.slice(0, lim);
-        return {
-          empty: docs.length === 0,
-          size: docs.length,
-          docs,
-          forEach: (cb) => docs.forEach(cb),
-        };
-      },
-    });
-    return {
-      doc(id) {
-        const full = `${prefix}/${id}`;
-        return {
-          id,
-          async get() {
-            const val = store.get(full);
-            return { id, exists: Boolean(val), data: () => (val ? { ...val } : undefined) };
-          },
-          async set(data, opts) {
-            if (opts?.merge && store.has(full)) {
-              store.set(full, { ...store.get(full), ...data });
-            } else {
-              store.set(full, { ...data });
-            }
-          },
-          collection(sub) {
-            return makeCollection(`${full}/${sub}`);
-          },
-        };
-      },
-      ...buildQuery(),
-    };
-  }
-
-  return { store, collection: (n) => makeCollection(n) };
-}
+import { createMockDb } from './helpers/mock-firestore-ops.js';
 
 const superAdmin = { uid: 'super_1', role: 'super_admin', isSuperAdmin: true };
 const normalAdmin = { uid: 'admin_1', role: 'admin', isSuperAdmin: false };

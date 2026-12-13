@@ -1,5 +1,12 @@
 import { getAuth } from '../config/firebase.js';
 
+const DEFAULT_TIMEOUT_MS = 10000;
+const MAX_RETRIES = 2; // Total 3 attempts (1 initial + 2 retries) for idempotent GET
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 export class WorkerApiClient {
   constructor(baseUrl = null) {
     this._customBaseUrl = baseUrl;
@@ -14,19 +21,19 @@ export class WorkerApiClient {
   }
 
   async getAdminBearerToken(adminUid) {
-    // Generate custom token or use session token
+    // Generate custom token using Firebase Admin SDK
     // For server-to-server calls between Node.js dashboard and Cloudflare Worker:
-    try {
-      const auth = getAuth();
-      const adminId = adminUid || process.env.ADMIN_ID || process.env.ADMIN_UID || process.env.ADMIN_BOOTSTRAP_UID || 'node-admin';
-      const customToken = await auth.createCustomToken(adminId);
-      return customToken;
-    } catch {
-      return 'admin-server-token';
+    const auth = getAuth();
+    const adminId = adminUid || process.env.ADMIN_ID || process.env.ADMIN_UID || process.env.ADMIN_BOOTSTRAP_UID;
+    if (!adminId) {
+      throw new Error('Admin UID not available for custom token generation');
     }
+    const customToken = await auth.createCustomToken(adminId);
+    return customToken;
   }
 
-  async callWorker(endpoint, method = 'GET', body = null, token = null) {
+  async callWorker(endpoint, method = 'GET', body = null, token = null, options = {}) {
+    const { timeoutMs = DEFAULT_TIMEOUT_MS, retries = (method === 'GET' ? MAX_RETRIES : 0) } = options;
     const url = `${this.baseUrl}${endpoint}`;
     const headers = {
       'Content-Type': 'application/json',
@@ -40,24 +47,46 @@ export class WorkerApiClient {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    let res;
-    try {
-      res = await fetch(url, {
-        method,
-        headers,
-        body: body ? JSON.stringify(body) : null,
-      });
-    } catch (netErr) {
-      throw new Error(`Worker service unreachable at ${this.baseUrl}. Ensure the Cloudflare Worker is running (npm start in cloudflare-worker). Details: ${netErr.message}`);
+    let lastError;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        const res = await fetch(url, {
+          method,
+          headers,
+          body: body ? JSON.stringify(body) : null,
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => ({}));
+          const message = errorData.error?.message || `Worker API error (${res.status})`;
+          throw new Error(message);
+        }
+
+        return res.json();
+      } catch (err) {
+        clearTimeout(timeoutId);
+        lastError = err;
+
+        // Retry on network errors or 5xx for idempotent GET
+        const isRetryable = err.name === 'AbortError' ||
+          err.message.includes('unreachable') ||
+          (err.message.includes('Worker API error (5') && method === 'GET');
+
+        if (isRetryable && attempt < retries) {
+          const delay = Math.min(1000 * Math.pow(2, attempt), 5000); // Exponential backoff: 1s, 2s
+          await sleep(delay);
+          continue;
+        }
+        throw err;
+      }
     }
 
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      const message = errorData.error?.message || `Worker API error (${res.status})`;
-      throw new Error(message);
-    }
-
-    return res.json();
+    throw lastError;
   }
 
   async getHealth() {
@@ -101,8 +130,12 @@ export class WorkerApiClient {
     return this.callWorker('/admin/trials/grant', 'POST', body, token);
   }
 
-  async activatePlan(instituteId, planTier, durationMonths, reason, token, idempotencyKey) {
-    const body = { instituteId, planTier, durationMonths, reason };
+  async activatePlan(instituteId, planTier, durationDays, reason, token, idempotencyKey) {
+    // Standardize on durationDays (backward-compatible: if durationMonths provided, convert)
+    const days = Number.isInteger(durationDays) && durationDays > 0
+      ? durationDays
+      : (Number.isInteger(arguments[2]) && arguments[2] > 0 ? arguments[2] * 30 : 30);
+    const body = { instituteId, planTier, durationDays: days, reason };
     if (idempotencyKey) body.idempotencyKey = idempotencyKey;
     return this.callWorker('/admin/subscriptions/activate', 'POST', body, token);
   }
@@ -154,6 +187,10 @@ export class WorkerApiClient {
 
   async updateFeatures(features, token) {
     return this.callWorker('/admin/features', 'POST', { features }, token);
+  }
+
+  async deleteFeature(key, token) {
+    return this.callWorker(`/admin/features/${encodeURIComponent(key)}`, 'DELETE', null, token);
   }
 
   async updateInstituteRestrictions(instituteId, restrictedFeatures, token) {
