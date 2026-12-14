@@ -1,7 +1,5 @@
 import { getFirestore } from '../config/firebase.js';
-import { WorkerApiClient } from '../services/worker-api.js';
-
-const workerClient = new WorkerApiClient();
+import { workerClient } from '../services/worker-api.js';
 import {
   addSupportNote,
   updateSupportNote,
@@ -107,7 +105,16 @@ export const OperationsController = {
         instituteId,
         adminUser: req.session.adminUser,
       });
-      return res.json({ success: true, summary, jobs: summary.jobs });
+      return res.json({
+        success: true,
+        summary: {
+          ...summary,
+          backups: summary.backupOverview?.history || [],
+          notes: summary.supportNotes || [],
+          backupQuota: summary.backupOverview?.quota || null,
+        },
+        jobs: summary.jobs,
+      });
     } catch (err) {
       return res.status(400).json({ success: false, error: err.message });
     }

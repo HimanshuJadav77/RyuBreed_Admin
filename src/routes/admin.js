@@ -34,6 +34,7 @@ function serveReactOrApi(apiHandler, requiredPermission = null) {
 }
 
 router.get('/', serveReactOrApi(AdminController.getDashboard, PERMISSIONS.VIEW_DASHBOARD));
+router.get('/worker/health', AdminController.getWorkerHealth);
 router.get('/institutes', serveReactOrApi(AdminController.getInstitutes, PERMISSIONS.VIEW_INSTITUTES));
 router.get('/subscriptions', serveReactOrApi(AdminController.getSubscriptions, PERMISSIONS.VIEW_SUBSCRIPTIONS));
 router.get('/audit', serveReactOrApi(OperationsController.getFilteredAuditLogs, PERMISSIONS.VIEW_AUDIT));

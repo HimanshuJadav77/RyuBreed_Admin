@@ -185,11 +185,21 @@ export default function SupportView({ user, csrfToken, onNotify }) {
     setJobDetails(null);
   };
 
-  const backups = Array.isArray(supportData?.backups) ? supportData.backups : [];
-  const notes = Array.isArray(supportData?.notes) ? supportData.notes : [];
-  const quotaMax = Number(supportData?.backupQuota?.max ?? supportData?.maxBackups ?? 10);
-  const quotaUsed = backups.length;
-  const quotaPct = quotaMax > 0 ? Math.min(100, Math.round((quotaUsed / quotaMax) * 100)) : 0;
+  const backups = Array.isArray(supportData?.backupOverview?.history)
+    ? supportData.backupOverview.history
+    : Array.isArray(supportData?.backups)
+      ? supportData.backups
+      : [];
+  const notes = Array.isArray(supportData?.supportNotes)
+    ? supportData.supportNotes
+    : Array.isArray(supportData?.notes)
+      ? supportData.notes
+      : [];
+  const quotaInfo = supportData?.backupOverview?.quota || supportData?.backupQuota || {};
+  const isUnlimitedQuota = quotaInfo.unlimited === true || Number(quotaInfo.limit) === -1;
+  const quotaMax = isUnlimitedQuota ? -1 : Number(quotaInfo.limit ?? quotaInfo.max ?? supportData?.maxBackups ?? 10);
+  const quotaUsed = Number(quotaInfo.used ?? backups.length);
+  const quotaPct = !isUnlimitedQuota && quotaMax > 0 ? Math.min(100, Math.round((quotaUsed / quotaMax) * 100)) : 0;
   const schedulerAvailable = supportData?.backupOverview?.schedulerAvailable ?? false;
   const schedulerMessage = supportData?.backupOverview?.schedulerMessage ?? 'Scheduled backups unavailable (no persistent scheduler)';
 
@@ -427,7 +437,7 @@ export default function SupportView({ user, csrfToken, onNotify }) {
             <div className="flex items-center justify-between text-xs mb-1">
               <span className="text-ink-secondary">Backup Quota</span>
               <span className="font-mono tabular-nums text-ink font-medium">
-                {formatNumber(quotaUsed)} / {formatNumber(quotaMax)}
+                {isUnlimitedQuota ? `${formatNumber(quotaUsed)} / Unlimited` : `${formatNumber(quotaUsed)} / ${formatNumber(quotaMax)}`}
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
@@ -778,7 +788,11 @@ export default function SupportView({ user, csrfToken, onNotify }) {
           if (!restoreTarget || !selectedInstId) return;
           const ok = await postAction(
             `/api/backups/${encodeURIComponent(selectedInstId)}/restore`,
-            { backupId: restoreTarget.id || restoreTarget.backupId },
+            {
+              backupId: restoreTarget.id || restoreTarget.backupId,
+              confirm: true,
+              reason: 'Admin verified snapshot restore from support console',
+            },
             'Backup restore initiated'
           );
           if (ok) setRestoreTarget(null);

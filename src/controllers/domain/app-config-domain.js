@@ -1,6 +1,4 @@
-import { WorkerApiClient } from '../../services/worker-api.js';
-
-const workerClient = new WorkerApiClient();
+import { workerClient } from '../../services/worker-api.js';
 
 function normalizeConfigForUi(raw = {}) {
   const c = raw && typeof raw === 'object' ? raw : {};

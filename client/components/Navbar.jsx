@@ -17,6 +17,7 @@ export default function Navbar({
   theme,
   onToggleTheme,
   workerStatus,
+  onRefreshWorker,
 }) {
   const currentItem = ALL_NAV_ITEMS.find((item) => item.id === activeTab);
   const groupLabel = currentItem?.group || 'Workspace';
@@ -68,12 +69,14 @@ export default function Navbar({
         </button>
 
         {workerKnown && (
-          <div
-            className="hidden md:inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-medium text-ink-secondary"
+          <button
+            type="button"
+            onClick={onRefreshWorker}
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-medium text-ink-secondary rounded-lg hover:bg-subtle transition-colors cursor-pointer"
             title={
               workerConnected
-                ? `Worker API connected${workerStatus?.latencyMs ? ` (${workerStatus.latencyMs}ms)` : ''}`
-                : workerStatus?.error || 'Worker API unreachable'
+                ? `Worker API connected${workerStatus?.latencyMs ? ` (${workerStatus.latencyMs}ms)` : ''} — click to refresh`
+                : `${workerStatus?.error || 'Worker API unreachable'} — click to retry`
             }
           >
             {workerConnected ? (
@@ -84,7 +87,7 @@ export default function Navbar({
             <span className={workerConnected ? 'text-ink-secondary' : 'text-danger'}>
               {workerConnected ? 'Worker online' : 'Worker offline'}
             </span>
-          </div>
+          </button>
         )}
 
         <button

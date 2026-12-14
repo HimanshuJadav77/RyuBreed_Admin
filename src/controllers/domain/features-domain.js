@@ -1,7 +1,5 @@
-import { WorkerApiClient } from '../../services/worker-api.js';
+import { workerClient } from '../../services/worker-api.js';
 import { isJsonRequest } from './dashboard-domain.js';
-
-const workerClient = new WorkerApiClient();
 
 export async function getFeatures(req, res) {
   try {

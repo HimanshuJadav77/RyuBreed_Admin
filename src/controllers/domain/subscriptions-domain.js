@@ -1,8 +1,6 @@
 import { getFirestore, getAuth } from '../../config/firebase.js';
-import { WorkerApiClient } from '../../services/worker-api.js';
+import { workerClient } from '../../services/worker-api.js';
 import { hasDirectFirestoreAccess, normalizeTimestamp, isJsonRequest } from './dashboard-domain.js';
-
-const workerClient = new WorkerApiClient();
 
 export async function getSubscriptions(req, res) {
   const statusFilter = req.query.status || 'all';

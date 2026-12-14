@@ -272,5 +272,30 @@ export class WorkerApiClient {
   async deleteAnnouncement(id, token) {
     return this.callWorker(`/admin/announcements/${encodeURIComponent(id)}`, 'DELETE', null, token);
   }
+
+  async checkHealth() {
+    const start = Date.now();
+    try {
+      const resp = await this.callWorker('/health', 'GET', null, null, {
+        timeoutMs: 5000,
+        retries: 0,
+      });
+      return {
+        connected: Boolean(resp?.status === 'ok' || resp?.success !== false),
+        status: resp?.status || 'ok',
+        latencyMs: Date.now() - start,
+        details: resp,
+      };
+    } catch (err) {
+      return {
+        connected: false,
+        status: 'offline',
+        latencyMs: Date.now() - start,
+        error: err?.message || 'Worker unreachable',
+      };
+    }
+  }
 }
+
+export const workerClient = new WorkerApiClient();
 

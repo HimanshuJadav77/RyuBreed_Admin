@@ -14,6 +14,7 @@ import * as instituteDataDomain from './domain/institute-data-domain.js';
 export const AdminController = {
   // Dashboard & Monitoring
   getDashboard: dashboardDomain.getDashboard,
+  getWorkerHealth: dashboardDomain.getWorkerHealth,
 
   // Institutes
   getInstitutes: institutesDomain.getInstitutes,

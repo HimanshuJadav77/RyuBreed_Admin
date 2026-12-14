@@ -65,6 +65,29 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const toastIdRef = useRef(0);
 
+  const refreshWorkerHealth = useCallback(async () => {
+    try {
+      const res = await fetch('/api/worker/health', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const data = await res.json();
+      setWorkerStatus({
+        connected: Boolean(data.connected ?? data.workerHealthy),
+        status: data.status || (data.connected ? 'ok' : 'offline'),
+        latencyMs: data.latencyMs,
+        error: data.error || null,
+      });
+    } catch {
+      setWorkerStatus({ connected: false, status: 'offline', error: 'Worker health check failed' });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated) return undefined;
+    refreshWorkerHealth();
+    const timer = setInterval(refreshWorkerHealth, 30000);
+    return () => clearInterval(timer);
+  }, [authenticated, refreshWorkerHealth]);
+
   const notify = useCallback((message, type = 'info', title = '') => {
     if (!message) return;
     const id = ++toastIdRef.current;
@@ -302,6 +325,7 @@ export default function App() {
           theme={theme}
           onToggleTheme={toggleTheme}
           workerStatus={workerStatus}
+          onRefreshWorker={refreshWorkerHealth}
         />
 
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">

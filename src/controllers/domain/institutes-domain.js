@@ -1,10 +1,8 @@
 import { getFirestore } from '../../config/firebase.js';
-import { WorkerApiClient } from '../../services/worker-api.js';
+import { workerClient } from '../../services/worker-api.js';
 import { PERMISSIONS, hasPermission, normalizeAdminRole, resolvePermissionsForRole } from '../../middleware/rbac.js';
 import { isSuperAdminUser } from '../../middleware/rbac.js';
 import { hasDirectFirestoreAccess, normalizeTimestamp, isJsonRequest } from './dashboard-domain.js';
-
-const workerClient = new WorkerApiClient();
 
 export async function getInstitutes(req, res) {
   const search = (req.query.search || '').toLowerCase().trim();

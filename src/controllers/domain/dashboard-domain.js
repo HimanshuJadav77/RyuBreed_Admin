@@ -1,8 +1,18 @@
 import { getFirestore, getAuth } from '../../config/firebase.js';
-import { WorkerApiClient } from '../../services/worker-api.js';
+import { workerClient } from '../../services/worker-api.js';
 import { PERMISSIONS, hasPermission } from '../../middleware/rbac.js';
 
-const workerClient = new WorkerApiClient();
+export async function getWorkerHealth(req, res) {
+  const health = await workerClient.checkHealth();
+  return res.json({
+    success: true,
+    connected: health.connected,
+    workerHealthy: health.connected,
+    status: health.status,
+    latencyMs: health.latencyMs,
+    error: health.error || null,
+  });
+}
 
 export function hasDirectFirestoreAccess() {
   return Boolean(
