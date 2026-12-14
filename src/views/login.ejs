@@ -242,8 +242,11 @@
       submitBtn.textContent = 'Verifying credentials...';
 
       try {
+        const identityBase = firebaseConfig.authEmulatorHost
+          ? 'http://' + String(firebaseConfig.authEmulatorHost).replace(/^https?:\/\//, '') + '/identitytoolkit.googleapis.com'
+          : 'https://identitytoolkit.googleapis.com';
         const res = await fetch(
-          'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(firebaseConfig.apiKey),
+          identityBase + '/v1/accounts:signInWithPassword?key=' + encodeURIComponent(firebaseConfig.apiKey),
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

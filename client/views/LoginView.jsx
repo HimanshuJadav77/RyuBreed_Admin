@@ -30,9 +30,12 @@ export default function LoginView({
     setError('');
 
     try {
-      // Authenticate against Firebase Identity Toolkit REST endpoint (zero heavy client bundle)
+      // Authenticate against Firebase Identity Toolkit REST endpoint (or Auth Emulator when configured)
+      const identityToolkitBase = firebaseConfig?.authEmulatorHost
+        ? `http://${String(firebaseConfig.authEmulatorHost).replace(/^https?:\/\//, '')}/identitytoolkit.googleapis.com`
+        : 'https://identitytoolkit.googleapis.com';
       const fbRes = await fetch(
-        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(
+        `${identityToolkitBase}/v1/accounts:signInWithPassword?key=${encodeURIComponent(
           firebaseConfig.apiKey
         )}`,
         {

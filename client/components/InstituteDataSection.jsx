@@ -100,10 +100,12 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
   const [actionLoading, setActionLoading] = useState(false);
   const [formData, setFormData] = useState({});
 
-  const loadEntity = useCallback(async (targetEntity = entity) => {
+  const loadEntity = useCallback(async (targetEntity = entity, { silent = false } = {}) => {
     if (!instituteId) return;
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await fetch(
         `/api/institutes/${encodeURIComponent(instituteId)}/data/${encodeURIComponent(targetEntity)}`
@@ -114,16 +116,40 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
       }
       setRecords(Array.isArray(data.records) ? data.records : []);
     } catch (err) {
-      setError(err.message || 'Unable to load records');
-      setRecords([]);
+      if (!silent) {
+        setError(err.message || 'Unable to load records');
+        setRecords([]);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [instituteId, entity]);
 
   useEffect(() => {
     setSearch('');
     loadEntity(entity);
+  }, [instituteId, entity, loadEntity]);
+
+  useEffect(() => {
+    if (!instituteId || typeof EventSource === 'undefined') return undefined;
+    const es = new EventSource(`/api/institutes/${encodeURIComponent(instituteId)}/data/stream`);
+    const onChange = (evt) => {
+      try {
+        const payload = JSON.parse(evt.data || '{}');
+        if (!payload.entity || payload.entity === entity) {
+          loadEntity(entity, { silent: true });
+        }
+      } catch {
+        loadEntity(entity, { silent: true });
+      }
+    };
+    es.addEventListener('change', onChange);
+    return () => {
+      es.removeEventListener('change', onChange);
+      es.close();
+    };
   }, [instituteId, entity, loadEntity]);
 
   const filteredRecords = useMemo(() => {

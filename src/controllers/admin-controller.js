@@ -70,7 +70,8 @@ export const AdminController = {
   previewAnnouncement: announcementsDomain.previewAnnouncement,
   deleteAnnouncement: announcementsDomain.deleteAnnouncement,
 
-  // Institute Data Single-Record CRUD
+  // Institute Data Single-Record CRUD & Real-Time Stream
+  streamInstituteData: instituteDataDomain.streamInstituteData,
   getInstituteData: instituteDataDomain.getInstituteData,
   getInstituteRecord: instituteDataDomain.getInstituteRecord,
   createInstituteData: instituteDataDomain.createInstituteData,

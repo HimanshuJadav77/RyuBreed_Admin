@@ -10,9 +10,9 @@ import { formatDate, formatNumber } from '../utils/format';
 
 const ROLES = [
   { value: 'super_admin', label: 'Super Admin', desc: 'Full unrestricted platform & admin access' },
-  { value: 'operations_admin', label: 'Operations Admin', desc: 'Institutes, plans, billing, data transfer, support' },
+  { value: 'admin', label: 'Operations Admin', desc: 'Institutes, plans, billing, data transfer, support' },
   { value: 'billing_admin', label: 'Billing Admin', desc: 'Subscriptions, payments, trials, and plans' },
-  { value: 'support_agent', label: 'Support Agent', desc: 'Read-only institutes, support notes, and backups' },
+  { value: 'support', label: 'Support Agent', desc: 'Read-only institutes, support notes, and backups' },
   { value: 'read_only', label: 'Read-Only Auditor', desc: 'View-only compliance access across console' },
 ];
 
@@ -26,11 +26,11 @@ export default function AdminsView({ user, csrfToken, onNotify }) {
     email: '',
     uid: '',
     name: '',
-    role: 'operations_admin',
+    role: 'admin',
   });
 
   const [editTarget, setEditTarget] = useState(null);
-  const [editForm, setEditForm] = useState({ name: '', role: 'operations_admin', status: 'active' });
+  const [editForm, setEditForm] = useState({ name: '', role: 'admin', status: 'active' });
   const [revokeTarget, setRevokeTarget] = useState(null);
 
   const canManage = hasPermission(user, 'admins.manage');

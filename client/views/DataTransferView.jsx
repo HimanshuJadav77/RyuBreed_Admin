@@ -188,6 +188,7 @@ export default function DataTransferView({ csrfToken, onNotify }) {
         credentials: 'same-origin',
         body: JSON.stringify({
           previewId: preview.previewId || preview.token || preview.id,
+          confirm: true,
           targetInstituteId: targetInstituteId || undefined,
           onConflict,
           _csrf: csrfToken,

@@ -14,7 +14,12 @@ import { csrfProtection } from './middleware/csrf.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Load environment configuration from admin-dashboard/.env reliably across working directories
-const isTestEnvEarly = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
+const isTestEnvEarly =
+  process.env.NODE_ENV === 'test' ||
+  Boolean(process.env.NODE_TEST_CONTEXT) ||
+  Boolean(process.env.FIRESTORE_EMULATOR_HOST) ||
+  Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST) ||
+  process.env.LOCAL_ISOLATED_AUDIT === '1';
 dotenv.config({ path: path.resolve(__dirname, '../.env'), override: !isTestEnvEarly });
 dotenv.config();
 
@@ -94,6 +99,7 @@ app.use((req, res, next) => {
     authDomain: process.env.FIREBASE_AUTH_DOMAIN || `${projectId}.firebaseapp.com`,
     projectId: projectId,
     appId: process.env.FIREBASE_WEB_APP_ID,
+    authEmulatorHost: process.env.FIREBASE_AUTH_EMULATOR_HOST || undefined,
   };
   next();
 });

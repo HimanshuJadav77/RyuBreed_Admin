@@ -718,11 +718,21 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
 
         {/* Tab 2: Students & Batches */}
         {detailTab === 'roster' && (
-          <InstituteBatchesStudentsSection instituteId={selectedInstitute.id} />
+          <InstituteBatchesStudentsSection
+            instituteId={selectedInstitute.id}
+            csrfToken={csrfToken}
+            onNotify={onNotify}
+          />
         )}
 
         {/* Tab 3: Academic Data */}
-        {detailTab === 'data' && <InstituteDataSection instituteId={selectedInstitute.id} />}
+        {detailTab === 'data' && (
+          <InstituteDataSection
+            instituteId={selectedInstitute.id}
+            csrfToken={csrfToken}
+            onNotify={onNotify}
+          />
+        )}
 
         {/* Tab 4: Feature Access */}
         {detailTab === 'access' && (
