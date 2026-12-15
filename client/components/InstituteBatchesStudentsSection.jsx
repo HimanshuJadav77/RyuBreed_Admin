@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, Layers, Users, X, Plus, Edit3, Trash2, Save, Loader2, Eye } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Search, Layers, Users, X, Plus, Edit3, Trash2, Save, Loader2, Eye } from 'lucide-react';
 import { StatusBadge } from './DataTable';
 import DetailsDialog from './DetailsDialog';
 import Modal, { ConfirmDialog } from './Modal';
@@ -102,6 +102,7 @@ const STUDENT_FIELDS = [
 export default function InstituteBatchesStudentsSection({ instituteId, csrfToken, onNotify }) {
   const [batches, setBatches] = useState([]);
   const [students, setStudents] = useState([]);
+  const [feeStructures, setFeeStructures] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedBatchId, setSelectedBatchId] = useState('all');
@@ -132,9 +133,10 @@ export default function InstituteBatchesStudentsSection({ instituteId, csrfToken
       setError(null);
     }
     try {
-      const [batchRes, studentRes] = await Promise.all([
+      const [batchRes, studentRes, feeRes] = await Promise.all([
         fetch(`/api/institutes/${encodeURIComponent(instituteId)}/data/batches`),
         fetch(`/api/institutes/${encodeURIComponent(instituteId)}/data/students`),
+        fetch(`/api/institutes/${encodeURIComponent(instituteId)}/data/feeStructures`).catch(() => null),
       ]);
       const batchJson = await batchRes.json();
       const studentJson = await studentRes.json();
@@ -146,6 +148,10 @@ export default function InstituteBatchesStudentsSection({ instituteId, csrfToken
       }
       setBatches(Array.isArray(batchJson.records) ? batchJson.records : []);
       setStudents(Array.isArray(studentJson.records) ? studentJson.records : []);
+      if (feeRes?.ok) {
+        const feeJson = await feeRes.json();
+        setFeeStructures(Array.isArray(feeJson.records) ? feeJson.records : []);
+      }
     } catch (err) {
       if (!silent) {
         setError(err.message || 'Unable to load batches and students');
@@ -563,6 +569,319 @@ export default function InstituteBatchesStudentsSection({ instituteId, csrfToken
     );
   }
 
+  // Inline full-page: Student Details
+  if (showStudentDetails && currentStudent) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-line">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setShowStudentDetails(false)}
+              className="btn btn-sm btn-secondary shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back
+            </button>
+            <div className="min-w-0">
+              <h3 className="text-base font-display font-semibold text-ink truncate">
+                {currentStudent.name || 'Student Details'}
+              </h3>
+              <p className="text-xs font-mono text-ink-secondary">
+                ID: {currentStudent.studentId || currentStudent.id} · Batch: {currentStudent.batch || 'Unassigned'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <StatusBadge status={currentStudent.status || 'active'} />
+            <button
+              type="button"
+              onClick={() => {
+                setShowStudentDetails(false);
+                openEditStudent(currentStudent);
+              }}
+              className="btn btn-sm btn-primary"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              Edit Student
+            </button>
+          </div>
+        </div>
+
+        <div className="panel p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+          <div><span className="text-ink-muted block">Name</span><p className="font-medium text-ink mt-0.5">{currentStudent.name || '—'}</p></div>
+          <div><span className="text-ink-muted block">Student ID</span><p className="font-mono text-ink mt-0.5">{currentStudent.studentId || '—'}</p></div>
+          <div><span className="text-ink-muted block">Batch</span><p className="text-ink mt-0.5">{currentStudent.batch || 'Unassigned'}</p></div>
+          <div><span className="text-ink-muted block">Roll No.</span><p className="font-mono text-ink mt-0.5">{currentStudent.rollNo || currentStudent.rollNumber || '—'}</p></div>
+          <div><span className="text-ink-muted block">Phone</span><p className="font-mono text-ink mt-0.5">{currentStudent.phone || '—'}</p></div>
+          <div><span className="text-ink-muted block">Parent Phone</span><p className="font-mono text-ink mt-0.5">{currentStudent.parentPhone || '—'}</p></div>
+          <div><span className="text-ink-muted block">Email</span><p className="text-ink mt-0.5">{currentStudent.email || '—'}</p></div>
+          <div><span className="text-ink-muted block">Fee Status</span><p className="text-ink mt-0.5">{currentStudent.feeStatus || '—'}</p></div>
+          <div><span className="text-ink-muted block">Admission Date</span><p className="text-ink mt-0.5">{currentStudent.admissionDate || '—'}</p></div>
+          {currentStudent.feeAccount && (
+            <>
+              <div><span className="text-ink-muted block">Monthly Fee / Total Payable</span><p className="text-ink mt-0.5 font-mono">₹{currentStudent.feeAccount.monthlyFee} × {currentStudent.feeAccount.totalPayableMonths} mo = ₹{currentStudent.feeAccount.totalPayable}</p></div>
+              <div><span className="text-ink-muted block">Months Breakdown</span><p className="text-ink mt-0.5">{currentStudent.feeAccount.fullyPaidMonths} paid • {currentStudent.feeAccount.partiallyPaidMonths} partial • {currentStudent.feeAccount.unpaidMonths} unpaid{currentStudent.feeAccount.advancePaidMonths > 0 ? ` • ${currentStudent.feeAccount.advancePaidMonths} advance` : ''}</p></div>
+              <div><span className="text-ink-muted block">Received / Outstanding</span><p className="text-ink mt-0.5 font-mono">₹{currentStudent.feeAccount.totalReceived} paid • ₹{currentStudent.feeAccount.outstanding} due{currentStudent.feeAccount.advanceCredit > 0 ? ` (₹${currentStudent.feeAccount.advanceCredit} adv)` : ''}</p></div>
+            </>
+          )}
+          {currentStudent.leftOn && (
+            <div><span className="text-ink-muted block">Left On</span><p className="text-ink mt-0.5">{currentStudent.leftOn}</p></div>
+          )}
+        </div>
+
+        <div className="panel p-5 space-y-2 text-xs">
+          <span className="text-ink-muted block font-semibold uppercase tracking-wider text-[11px]">Attendance Summary</span>
+          {currentStudent.attendanceSummary?.hasData ? (
+            <div className="space-y-2">
+              <p className="text-ink font-medium">
+                {currentStudent.attendanceSummary.formattedPercentage} • {currentStudent.attendanceSummary.presentCount} Present • {currentStudent.attendanceSummary.absentCount} Absent
+                {currentStudent.attendanceSummary.lateCount > 0 ? ` • ${currentStudent.attendanceSummary.lateCount} Late` : ''}
+                {currentStudent.attendanceSummary.excusedCount > 0 ? ` • ${currentStudent.attendanceSummary.excusedCount} Excused` : ''}
+                {' '}({currentStudent.attendanceSummary.totalSessions} total)
+              </p>
+              {Array.isArray(currentStudent.attendanceSummary.recentHistory) && currentStudent.attendanceSummary.recentHistory.length > 0 && (
+                <div className="max-h-52 overflow-y-auto border border-line rounded-lg divide-y divide-line">
+                  {currentStudent.attendanceSummary.recentHistory.slice(0, 15).map((item, idx) => (
+                    <div key={item.id || `${item.date}-${idx}`} className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-ink-secondary font-mono">{item.date}{item.batch ? ` • ${item.batch}` : ''}</span>
+                      <StatusBadge status={item.status} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-ink-secondary">No attendance recorded</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Inline full-page: Batch Details
+  if (showBatchDetails) {
+    const batchId = showBatchDetails.id || showBatchDetails.name;
+    const batchNameLower = String(showBatchDetails.name || '').trim().toLowerCase();
+    const batchStudents = students.filter(
+      (s) =>
+        (s.batchId && s.batchId === batchId) ||
+        (batchNameLower && String(s.batch || '').trim().toLowerCase() === batchNameLower)
+    );
+    const batchFee = feeStructures.find(
+      (f) =>
+        (f.batchId && f.batchId === batchId) ||
+        (batchNameLower && String(f.batchName || f.batch || '').trim().toLowerCase() === batchNameLower)
+    );
+    const totalFeePaid = batchStudents.reduce((sum, s) => sum + (Number(s.feePaid) || 0), 0);
+    const totalFeeDue = batchStudents.reduce((sum, s) => sum + (Number(s.feeDue) || 0), 0);
+    const studentsWithDue = batchStudents.filter((s) => (Number(s.feeDue) || 0) > 0).length;
+
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-line">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setShowBatchDetails(null)}
+              className="btn btn-sm btn-secondary shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back
+            </button>
+            <div className="min-w-0">
+              <h3 className="text-base font-display font-semibold text-ink truncate">
+                Batch Details — {showBatchDetails.name || 'Batch'}
+              </h3>
+              <p className="text-xs font-mono text-ink-secondary">
+                ID: {showBatchDetails.id || '—'} · {showBatchDetails.subject || 'General'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const b = showBatchDetails;
+              setShowBatchDetails(null);
+              openEditBatch(b);
+            }}
+            className="btn btn-sm btn-primary shrink-0"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            Edit Batch
+          </button>
+        </div>
+
+        <div className="panel p-4 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+          <div><span className="text-ink-muted block text-[11px]">Batch Name</span><p className="font-semibold text-ink mt-0.5">{showBatchDetails.name || '—'}</p></div>
+          <div><span className="text-ink-muted block text-[11px]">Subject</span><p className="font-medium text-ink mt-0.5">{showBatchDetails.subject || '—'}</p></div>
+          <div><span className="text-ink-muted block text-[11px]">Schedule</span><p className="font-mono text-ink mt-0.5">{formatBatchSchedule(showBatchDetails)}</p></div>
+          <div><span className="text-ink-muted block text-[11px]">Teacher / ID</span><p className="text-ink mt-0.5">{showBatchDetails.teacher || showBatchDetails.teacherId || '—'}</p></div>
+          <div><span className="text-ink-muted block text-[11px]">Start Time</span><p className="font-mono text-ink mt-0.5">{showBatchDetails.startTime || 'Not set'}</p></div>
+          <div><span className="text-ink-muted block text-[11px]">End Time</span><p className="font-mono text-ink mt-0.5">{showBatchDetails.endTime || 'Not set'}</p></div>
+          <div><span className="text-ink-muted block text-[11px]">Room</span><p className="text-ink mt-0.5">{showBatchDetails.room || '—'}</p></div>
+          <div><span className="text-ink-muted block text-[11px]">Enrolled / Capacity</span><p className="font-mono font-semibold text-ink mt-0.5">{batchStudents.length} / {showBatchDetails.capacity ?? '—'}</p></div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="panel p-4 space-y-2 text-xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Fee Structure</div>
+            {batchFee ? (
+              <div className="space-y-1">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-lg font-display font-semibold text-ink">
+                    ₹{Number(batchFee.amount ?? (batchFee.amountPaise ? batchFee.amountPaise / 100 : 0)).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-ink-secondary capitalize">{batchFee.frequency || 'monthly'}</span>
+                </div>
+                <div className="text-ink-secondary flex justify-between">
+                  <span>Due Day:</span>
+                  <span className="font-mono text-ink">{batchFee.dueDay ? `Day ${batchFee.dueDay}` : '—'}</span>
+                </div>
+                {batchFee.description && <div className="text-ink-muted pt-1">{batchFee.description}</div>}
+              </div>
+            ) : (
+              <p className="text-ink-muted">No fee structure linked to this batch.</p>
+            )}
+          </div>
+
+          <div className="panel p-4 space-y-2 text-xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Batch Fee Collection</div>
+            <div className="space-y-1">
+              <div className="flex justify-between"><span className="text-ink-secondary">Total Fee Paid:</span><span className="font-mono font-semibold text-ok">₹{totalFeePaid.toLocaleString('en-IN')}</span></div>
+              <div className="flex justify-between"><span className="text-ink-secondary">Total Fee Due:</span><span className={`font-mono font-semibold ${totalFeeDue > 0 ? 'text-warn' : 'text-ink'}`}>₹{totalFeeDue.toLocaleString('en-IN')}</span></div>
+              <div className="flex justify-between"><span className="text-ink-secondary">Students with Dues:</span><span className="font-mono text-ink">{studentsWithDue} / {batchStudents.length}</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div className="panel overflow-hidden">
+          <div className="px-4 py-3 bg-subtle border-b border-line flex items-center justify-between text-xs">
+            <span className="font-semibold text-ink">Students in {showBatchDetails.name} ({batchStudents.length})</span>
+          </div>
+          {batchStudents.length === 0 ? (
+            <div className="p-6 text-center text-xs text-ink-muted">No students enrolled in this batch.</div>
+          ) : (
+            <div className="divide-y divide-line">
+              {batchStudents.map((st) => (
+                <div key={st.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-ink truncate">{st.name || 'Unnamed'}</div>
+                    <div className="text-[11px] font-mono text-ink-muted">
+                      {st.rollNumber || st.rollNo ? `Roll: ${st.rollNumber || st.rollNo} · ` : ''}
+                      {st.phone || 'No phone'}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 font-mono text-[11px]">
+                    <div className="text-ok">Paid: ₹{Number(st.feePaid || 0).toLocaleString('en-IN')}</div>
+                    <div className={Number(st.feeDue || 0) > 0 ? 'text-warn' : 'text-ink-muted'}>Due: ₹{Number(st.feeDue || 0).toLocaleString('en-IN')}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Inline full-page: Create / Edit Batch
+  if (createBatchOpen || editBatchOpen) {
+    const isEdit = editBatchOpen;
+    return (
+      <div className="space-y-5 max-w-2xl">
+        <div className="flex items-center gap-3 pb-3 border-b border-line">
+          <button
+            type="button"
+            onClick={() => { setCreateBatchOpen(false); setEditBatchOpen(false); setEditingBatch(null); setFormData({}); }}
+            className="btn btn-sm btn-secondary"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
+          <h3 className="text-base font-display font-semibold text-ink">
+            {isEdit ? `Edit Batch — ${editingBatch?.name || ''}` : 'Add Batch'}
+          </h3>
+        </div>
+        <form onSubmit={isEdit ? handleEditBatch : handleCreateBatch} className="panel p-5 space-y-4">
+          {BATCH_FIELDS.map(f => (
+            <div key={f.key}>
+              <label className="field-label">{f.label} {f.required && <span className="text-danger">*</span>}</label>
+              {f.type === 'number' ? (
+                <input type="number" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" min={f.min} placeholder={f.placeholder} />
+              ) : (
+                <input type={f.type} value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" placeholder={f.placeholder} />
+              )}
+            </div>
+          ))}
+          <div className="flex justify-end gap-2 pt-3 border-t border-line">
+            <button type="button" onClick={() => { setCreateBatchOpen(false); setEditBatchOpen(false); setEditingBatch(null); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
+            <button type="submit" disabled={actionLoading} className="btn btn-md btn-primary">
+              {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {actionLoading ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Batch'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  // Inline full-page: Create / Edit Student
+  if (createStudentOpen || editStudentOpen) {
+    const isEdit = editStudentOpen;
+    return (
+      <div className="space-y-5 max-w-2xl">
+        <div className="flex items-center gap-3 pb-3 border-b border-line">
+          <button
+            type="button"
+            onClick={() => { setCreateStudentOpen(false); setEditStudentOpen(false); setEditingStudent(null); setFormData({}); }}
+            className="btn btn-sm btn-secondary"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
+          <h3 className="text-base font-display font-semibold text-ink">
+            {isEdit ? `Edit Student — ${editingStudent?.name || ''}` : 'Add Student'}
+          </h3>
+        </div>
+        <form onSubmit={isEdit ? handleEditStudent : handleCreateStudent} className="panel p-5 space-y-4">
+          {STUDENT_FIELDS.map(f => (
+            <div key={f.key}>
+              <label className="field-label">{f.label} {f.required && <span className="text-danger">*</span>}</label>
+              {f.key === 'batchId' ? (
+                <select value={formData.batchId||''} onChange={e=>setFormData(d=>({...d, batchId: e.target.value}))} className="field-select w-full">
+                  <option value="">Unassigned</option>
+                  {batches.map(b => {
+                    const bId = String(b.id || b.batchId);
+                    return <option key={bId} value={bId}>{b.name || bId}</option>;
+                  })}
+                </select>
+              ) : f.type === 'select' ? (
+                <select value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-select w-full">
+                  <option value="">Select...</option>
+                  {(f.options||[]).map(opt=><option key={opt} value={opt}>{opt}</option>)}
+                </select>
+              ) : f.type === 'date' ? (
+                <input type="date" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" />
+              ) : f.type === 'number' ? (
+                <input type="number" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" min={f.min} />
+              ) : (
+                <input type={f.type} value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" placeholder={f.placeholder} />
+              )}
+            </div>
+          ))}
+          <div className="flex justify-end gap-2 pt-3 border-t border-line">
+            <button type="button" onClick={() => { setCreateStudentOpen(false); setEditStudentOpen(false); setEditingStudent(null); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
+            <button type="submit" disabled={actionLoading} className="btn btn-md btn-primary">
+              {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {actionLoading ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Student'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* Left: Batches Filter Rail */}
@@ -751,134 +1070,9 @@ export default function InstituteBatchesStudentsSection({ instituteId, csrfToken
           </table>
         </div>
       </div>
-      {studentDetails}
-      {showBatchDetails && (
-        <DetailsDialog
-          isOpen={Boolean(showBatchDetails)}
-          onClose={() => setShowBatchDetails(null)}
-          title="Batch Details"
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4">
-            <div><span className="text-ink-muted block text-xs">Batch Name</span><p className="font-medium text-ink mt-0.5">{showBatchDetails.name || '—'}</p></div>
-            <div><span className="text-ink-muted block text-xs">Subject</span><p className="text-ink mt-0.5">{showBatchDetails.subject || '—'}</p></div>
-            <div><span className="text-ink-muted block text-xs">Start Time</span><p className="font-mono text-ink mt-0.5">{showBatchDetails.startTime || 'Not set'}</p></div>
-            <div><span className="text-ink-muted block text-xs">End Time</span><p className="font-mono text-ink mt-0.5">{showBatchDetails.endTime || 'Not set'}</p></div>
-            <div><span className="text-ink-muted block text-xs">Schedule Display</span><p className="text-ink mt-0.5">{formatBatchSchedule(showBatchDetails)}</p></div>
-            <div><span className="text-ink-muted block text-xs">Capacity</span><p className="font-mono text-ink mt-0.5">{showBatchDetails.capacity ?? '—'}</p></div>
-            <div><span className="text-ink-muted block text-xs">Teacher / ID</span><p className="text-ink mt-0.5">{showBatchDetails.teacher || showBatchDetails.teacherId || '—'}</p></div>
-          </div>
-        </DetailsDialog>
-      )}
-
-      {/* Create Batch Modal */}
-      <Modal isOpen={createBatchOpen} onClose={() => { setCreateBatchOpen(false); setFormData({}); }} title="Add Batch" size="md"
-        footer={<><button type="button" onClick={() => { setCreateBatchOpen(false); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
-        <button type="button" onClick={handleCreateBatch} disabled={actionLoading} className="btn btn-md btn-primary">{actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {actionLoading ? 'Creating...' : 'Create Batch'}</button></>}
-      >
-        <form onSubmit={handleCreateBatch} className="space-y-4">
-          {BATCH_FIELDS.map(f => (
-            <div key={f.key}>
-              <label className="field-label">{f.label} {f.required && <span className="text-danger">*</span>}</label>
-              {f.type === 'number' ? (
-                <input type="number" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" min={f.min} placeholder={f.placeholder} />
-              ) : (
-                <input type={f.type} value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" placeholder={f.placeholder} />
-              )}
-            </div>
-          ))}
-        </form>
-      </Modal>
-
-      {/* Edit Batch Modal */}
-      <Modal isOpen={editBatchOpen} onClose={() => { setEditBatchOpen(false); setEditingBatch(null); setFormData({}); }} title="Edit Batch" size="md"
-        footer={<><button type="button" onClick={() => { setEditBatchOpen(false); setEditingBatch(null); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
-        <button type="button" onClick={handleEditBatch} disabled={actionLoading} className="btn btn-md btn-primary">{actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {actionLoading ? 'Saving...' : 'Save Changes'}</button></>}
-      >
-        <form onSubmit={handleEditBatch} className="space-y-4">
-          {BATCH_FIELDS.map(f => (
-            <div key={f.key}>
-              <label className="field-label">{f.label} {f.required && <span className="text-danger">*</span>}</label>
-              {f.type === 'number' ? (
-                <input type="number" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" min={f.min} placeholder={f.placeholder} />
-              ) : (
-                <input type={f.type} value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" placeholder={f.placeholder} />
-              )}
-            </div>
-          ))}
-        </form>
-      </Modal>
-
       {/* Delete Batch Confirm */}
       <ConfirmDialog isOpen={Boolean(deleteBatchConfirm)} onClose={() => setDeleteBatchConfirm(null)} onConfirm={handleDeleteBatch}
         title="Delete Batch" message="Are you sure you want to delete this batch? This action cannot be undone." confirmLabel="Delete" variant="danger" loading={actionLoading} />
-
-      {/* Create Student Modal */}
-      <Modal isOpen={createStudentOpen} onClose={() => { setCreateStudentOpen(false); setFormData({}); }} title="Add Student" size="md"
-        footer={<><button type="button" onClick={() => { setCreateStudentOpen(false); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
-        <button type="button" onClick={handleCreateStudent} disabled={actionLoading} className="btn btn-md btn-primary">{actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {actionLoading ? 'Creating...' : 'Create Student'}</button></>}
-      >
-        <form onSubmit={handleCreateStudent} className="space-y-4">
-          {STUDENT_FIELDS.map(f => (
-            <div key={f.key}>
-              <label className="field-label">{f.label} {f.required && <span className="text-danger">*</span>}</label>
-              {f.key === 'batchId' ? (
-                <select value={formData.batchId||''} onChange={e=>setFormData(d=>({...d, batchId: e.target.value}))} className="field-select w-full">
-                  <option value="">Unassigned</option>
-                  {batches.map(b => {
-                    const bId = String(b.id || b.batchId);
-                    return <option key={bId} value={bId}>{b.name || bId}</option>;
-                  })}
-                </select>
-              ) : f.type === 'select' ? (
-                <select value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-select w-full">
-                  <option value="">Select...</option>
-                  {(f.options||[]).map(opt=><option key={opt} value={opt}>{opt}</option>)}
-                </select>
-              ) : f.type === 'date' ? (
-                <input type="date" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" />
-              ) : f.type === 'number' ? (
-                <input type="number" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" min={f.min} />
-              ) : (
-                <input type={f.type} value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" placeholder={f.placeholder} />
-              )}
-            </div>
-          ))}
-        </form>
-      </Modal>
-
-      {/* Edit Student Modal */}
-      <Modal isOpen={editStudentOpen} onClose={() => { setEditStudentOpen(false); setEditingStudent(null); setFormData({}); }} title="Edit Student" size="md"
-        footer={<><button type="button" onClick={() => { setEditStudentOpen(false); setEditingStudent(null); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
-        <button type="button" onClick={handleEditStudent} disabled={actionLoading} className="btn btn-md btn-primary">{actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {actionLoading ? 'Saving...' : 'Save Changes'}</button></>}
-      >
-        <form onSubmit={handleEditStudent} className="space-y-4">
-          {STUDENT_FIELDS.map(f => (
-            <div key={f.key}>
-              <label className="field-label">{f.label} {f.required && <span className="text-danger">*</span>}</label>
-              {f.key === 'batchId' ? (
-                <select value={formData.batchId||''} onChange={e=>setFormData(d=>({...d, batchId: e.target.value}))} className="field-select w-full">
-                  <option value="">Unassigned</option>
-                  {batches.map(b => {
-                    const bId = String(b.id || b.batchId);
-                    return <option key={bId} value={bId}>{b.name || bId}</option>;
-                  })}
-                </select>
-              ) : f.type === 'select' ? (
-                <select value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-select w-full">
-                  <option value="">Select...</option>
-                  {(f.options||[]).map(opt=><option key={opt} value={opt}>{opt}</option>)}
-                </select>
-              ) : f.type === 'date' ? (
-                <input type="date" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" />
-              ) : f.type === 'number' ? (
-                <input type="number" value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" min={f.min} />
-              ) : (
-                <input type={f.type} value={formData[f.key]||''} onChange={e=>setFormData(d=>({...d,[f.key]:e.target.value}))} className="field-input" placeholder={f.placeholder} />
-              )}
-            </div>
-          ))}
-        </form>
-      </Modal>
 
       {/* Mark Student Left Confirm */}
       <ConfirmDialog isOpen={Boolean(deleteStudentConfirm)} onClose={() => setDeleteStudentConfirm(null)} onConfirm={handleDeleteStudent}

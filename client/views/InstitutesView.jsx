@@ -15,6 +15,12 @@ import {
   Check,
   X,
   Sliders,
+  Users,
+  Layers,
+  CreditCard,
+  KeyRound,
+  Calendar,
+  ArrowRight,
 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import MetricCard from '../components/MetricCard';
@@ -46,6 +52,10 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
   const [institutes, setInstitutes] = useState([]);
   const [plans, setPlans] = useState([]);
   const [features, setFeatures] = useState([]);
+  const [subscriptions, setSubscriptions] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [trials, setTrials] = useState([]);
+  const [instRoster, setInstRoster] = useState({ batches: [], students: [], loading: false });
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
 
@@ -107,10 +117,13 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
   const fetchInstitutes = useCallback(async () => {
     setLoading(true);
     try {
-      const [instRes, plansRes, featRes] = await Promise.all([
+      const [instRes, plansRes, featRes, subRes, payRes, trialRes] = await Promise.all([
         fetch('/api/institutes', { credentials: 'same-origin' }),
         fetch('/api/plans', { credentials: 'same-origin' }).catch(() => null),
         fetch('/api/features', { credentials: 'same-origin' }).catch(() => null),
+        fetch('/api/subscriptions', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(() => null),
+        fetch('/api/payments', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(() => null),
+        fetch('/api/trials', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(() => null),
       ]);
       const instJson = await instRes.json();
       if (!instRes.ok || instJson.success === false) {
@@ -135,6 +148,18 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
         const fJson = await featRes.json();
         setFeatures(Array.isArray(fJson.features) ? fJson.features : []);
       }
+      if (subRes?.ok) {
+        const sJson = await subRes.json();
+        setSubscriptions(Array.isArray(sJson.subscriptions) ? sJson.subscriptions : []);
+      }
+      if (payRes?.ok) {
+        const payJson = await payRes.json();
+        setPayments(Array.isArray(payJson.payments) ? payJson.payments : []);
+      }
+      if (trialRes?.ok) {
+        const trJson = await trialRes.json();
+        setTrials(Array.isArray(trJson.trials) ? trJson.trials : []);
+      }
     } catch (err) {
       onNotify?.(err.message || 'Unable to fetch institutes', 'error');
     } finally {
@@ -152,7 +177,10 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
   );
 
   useEffect(() => {
-    if (!selectedInstitute) return;
+    if (!selectedInstitute) {
+      setInstRoster({ batches: [], students: [], loading: false });
+      return;
+    }
     setProfileForm({
       name: selectedInstitute.name || '',
       email: selectedInstitute.email || '',
@@ -160,6 +188,34 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
       ownerName: selectedInstitute.ownerName || selectedInstitute.adminName || '',
       address: selectedInstitute.address || '',
     });
+
+    let cancelled = false;
+    setInstRoster((prev) => ({ ...prev, loading: true }));
+    Promise.all([
+      fetch(`/api/institutes/${encodeURIComponent(selectedInstitute.id)}/data/batches`, {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(`/api/institutes/${encodeURIComponent(selectedInstitute.id)}/data/students`, {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]).then(([bJson, sJson]) => {
+      if (cancelled) return;
+      setInstRoster({
+        batches: Array.isArray(bJson?.records) ? bJson.records : [],
+        students: Array.isArray(sJson?.records) ? sJson.records : [],
+        loading: false,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [selectedInstitute]);
 
   const stats = useMemo(() => {
@@ -389,9 +445,202 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
 
   // ==================== DETAIL WORKSPACE VIEW ====================
   if (selectedInstitute) {
-    const instStatus = String(selectedInstitute.status || 'active').toLowerCase();
+    const instId = selectedInstitute.id || selectedInstitute._id;
+    const instStatus = String(selectedInstitute.status || selectedInstitute.accountStatus || 'active').toLowerCase();
     const restrictionsMap = selectedInstitute.featureRestrictions || selectedInstitute.restrictions || {};
     const restrictionEntries = Object.entries(restrictionsMap);
+
+    const instSubscriptions = subscriptions.filter((s) => (s.instituteId || s.userId) === instId);
+    const activeSub =
+      instSubscriptions.find((s) => ['active', 'trial'].includes(String(s.status || '').toLowerCase())) ||
+      instSubscriptions[0] ||
+      null;
+    const instPayments = payments.filter((p) => p.instituteId === instId);
+    const latestPayment = instPayments[0] || null;
+    const instTrials = trials.filter((t) => t.instituteId === instId);
+    const latestTrial = instTrials[0] || null;
+
+    const matchedPlan = plans.find(
+      (p) =>
+        String(p.id || '').toLowerCase() ===
+        String(selectedInstitute.planTier || selectedInstitute.planId || activeSub?.planId || '').toLowerCase()
+    );
+    const planLabel = resolvePlanLabel(selectedInstitute);
+    const subStatus = String(
+      selectedInstitute.licenseStatus ||
+        selectedInstitute.subscriptionStatus ||
+        activeSub?.status ||
+        'unsubscribed'
+    ).toLowerCase();
+    const boughtAt =
+      activeSub?.startAt ||
+      activeSub?.activatedAt ||
+      selectedInstitute.planActivatedAt ||
+      selectedInstitute.subscriptionStartDate ||
+      latestPayment?.createdAt ||
+      null;
+    const expiresAt =
+      selectedInstitute.validUntil ||
+      selectedInstitute.expiresAt ||
+      selectedInstitute.endAt ||
+      selectedInstitute.subscriptionEndDate ||
+      activeSub?.endAt ||
+      activeSub?.validUntil ||
+      selectedInstitute.trialEndsAt ||
+      latestTrial?.trialEndsAt ||
+      latestTrial?.endAt ||
+      null;
+    const trialStart = latestTrial?.trialStartedAt || latestTrial?.startedAt || selectedInstitute.trialStartedAt || null;
+    const trialEnd = latestTrial?.trialEndsAt || latestTrial?.endAt || selectedInstitute.trialEndsAt || null;
+    const trialStatus =
+      latestTrial?.status ||
+      (subStatus === 'trial'
+        ? 'trial'
+        : instTrials.length > 0 || trialStart || trialEnd
+          ? trialEnd && Date.parse(trialEnd) <= Date.now()
+            ? 'completed'
+            : 'active'
+          : null);
+    const licenseKey = selectedInstitute.licenseKey || activeSub?.licenseKey || latestTrial?.licenseKey || null;
+
+    const totalStudents =
+      instRoster.students.length > 0
+        ? instRoster.students.length
+        : selectedInstitute.studentCount ?? selectedInstitute.studentsCount ?? 0;
+    const totalBatches =
+      instRoster.batches.length > 0
+        ? instRoster.batches.length
+        : selectedInstitute.batchesCount ?? selectedInstitute.batchCount ?? 0;
+
+    const isExpiredByDate = Boolean(expiresAt && Date.parse(expiresAt) <= Date.now());
+    const daysRemaining = expiresAt
+      ? Math.ceil((Date.parse(expiresAt) - Date.now()) / (1000 * 60 * 60 * 24))
+      : null;
+
+    // Inline full-page sub-screens for Activate Plan & Grant Trial
+    if (planModalOpen) {
+      return (
+        <div className="space-y-6 max-w-3xl">
+          <PageHeader
+            backLabel={`Back to ${selectedInstitute.name || 'Institute'}`}
+            onBack={() => setPlanModalOpen(false)}
+            title={`Activate Plan — ${selectedInstitute.name || 'Institute'}`}
+            description="Assign a subscription plan, billing cycle, and duration for this institute."
+          />
+          <form onSubmit={handleActivatePlan} className="panel p-6 space-y-5">
+            <div>
+              <label className="field-label">Subscription Plan</label>
+              <select
+                value={planForm.planId}
+                onChange={(e) => setPlanForm((p) => ({ ...p, planId: e.target.value }))}
+                className="field-select w-full"
+              >
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="field-label">Billing Cycle</label>
+                <select
+                  value={planForm.billingCycle}
+                  onChange={(e) =>
+                    setPlanForm((p) => ({
+                      ...p,
+                      billingCycle: e.target.value,
+                      durationDays: e.target.value === 'yearly' ? 365 : e.target.value === 'quarterly' ? 90 : 30,
+                    }))
+                  }
+                  className="field-select w-full"
+                >
+                  <option value="monthly">Monthly</option>
+                  <option value="quarterly">Quarterly</option>
+                  <option value="yearly">Yearly</option>
+                </select>
+              </div>
+              <div>
+                <label className="field-label">Duration (Days)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={planForm.durationDays}
+                  onChange={(e) => setPlanForm((p) => ({ ...p, durationDays: e.target.value }))}
+                  className="field-input font-mono tabular-nums"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
+              <button
+                type="button"
+                onClick={() => setPlanModalOpen(false)}
+                className="btn btn-md btn-secondary"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={actionLoading} className="btn btn-md btn-primary">
+                {actionLoading ? 'Activating...' : 'Activate Plan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      );
+    }
+
+    if (trialModalOpen) {
+      return (
+        <div className="space-y-6 max-w-3xl">
+          <PageHeader
+            backLabel={`Back to ${selectedInstitute.name || 'Institute'}`}
+            onBack={() => setTrialModalOpen(false)}
+            title={`Grant Trial — ${selectedInstitute.name || 'Institute'}`}
+            description="Start or extend a trial period for this institute."
+          />
+          <form onSubmit={handleGrantTrial} className="panel p-6 space-y-5">
+            <div>
+              <label className="field-label">Trial Plan Tier</label>
+              <select
+                value={trialForm.planId}
+                onChange={(e) => setTrialForm((t) => ({ ...t, planId: e.target.value }))}
+                className="field-select w-full"
+              >
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="field-label">Trial Length (Days)</label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={trialForm.durationDays}
+                onChange={(e) => setTrialForm((t) => ({ ...t, durationDays: e.target.value }))}
+                className="field-input font-mono tabular-nums"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
+              <button
+                type="button"
+                onClick={() => setTrialModalOpen(false)}
+                className="btn btn-md btn-secondary"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={actionLoading} className="btn btn-md btn-primary">
+                {actionLoading ? 'Granting...' : 'Grant Trial'}
+              </button>
+            </div>
+          </form>
+        </div>
+      );
+    }
 
     return (
       <div className="space-y-6">
@@ -402,7 +651,16 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
             setDetailTab('overview');
           }}
           title={selectedInstitute.name || 'Unnamed Institute'}
-          meta={<StatusBadge status={instStatus} />}
+          meta={
+            <div className="inline-flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs text-ink-secondary">
+                Account: <StatusBadge status={instStatus} />
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-xs text-ink-secondary">
+                Plan: <StatusBadge status={subStatus} />
+              </span>
+            </div>
+          }
           description={
             <span className="inline-flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
               <CopyId id={selectedInstitute.id} prefix="ID:" maxLength={24} />
@@ -410,6 +668,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
               {selectedInstitute.phone && (
                 <span className="font-mono tabular-nums">{selectedInstitute.phone}</span>
               )}
+              {selectedInstitute.ownerName && <span>Owner: {selectedInstitute.ownerName}</span>}
             </span>
           }
           actions={
@@ -448,43 +707,60 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
           }
         />
 
-        {/* Workspace Summary Strip */}
+        {/* Streamlined 4-Card Summary Strip (no duplication) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
-            label="Active Plan"
-            value={resolvePlanLabel(selectedInstitute)}
+            label="Plan & Subscription"
+            value={planLabel}
+            icon={Award}
+            tone={subStatus === 'active' ? 'ok' : subStatus === 'trial' ? 'brand' : 'default'}
             subtext={
-              selectedInstitute.subscriptionStatus
-                ? `Status: ${selectedInstitute.subscriptionStatus}`
-                : 'No active subscription'
+              matchedPlan
+                ? `${matchedPlan.currencySymbol || '₹'}${matchedPlan.price ?? 0}/${matchedPlan.durationDays || 30}d • ${subStatus}`
+                : `Status: ${subStatus}`
             }
           />
           <MetricCard
-            label="Expires / Trial End"
+            label="Validity & Trial"
+            value={selectedInstitute.isLifetime ? 'Lifetime' : expiresAt ? formatDate(expiresAt) : '—'}
+            icon={Calendar}
+            tone={isExpiredByDate ? 'danger' : daysRemaining !== null && daysRemaining <= 7 ? 'warn' : 'default'}
+            subtext={
+              boughtAt
+                ? `Bought ${formatDate(boughtAt)}${
+                    daysRemaining !== null
+                      ? daysRemaining > 0
+                        ? ` • ${daysRemaining}d left`
+                        : ' • Expired'
+                      : ''
+                  }`
+                : trialStatus
+                  ? `Trial: ${trialStatus} (${trialStart ? formatDate(trialStart) : '—'} → ${trialEnd ? formatDate(trialEnd) : '—'})`
+                  : 'No active billing cycle'
+            }
+          />
+          <MetricCard
+            label="Students & Batches"
+            value={`${formatNumber(totalStudents)} / ${formatNumber(totalBatches)}`}
+            icon={Users}
+            tone="brand"
+            onClick={() => setDetailTab('roster')}
+            subtext="Students / Batches — Click to manage"
+          />
+          <MetricCard
+            label="Latest Payment"
             value={
-              selectedInstitute.expiresAt ||
-              selectedInstitute.endAt ||
-              selectedInstitute.subscriptionEndDate ||
-              selectedInstitute.trialEndsAt
-                ? formatDate(
-                    selectedInstitute.expiresAt ||
-                      selectedInstitute.endAt ||
-                      selectedInstitute.subscriptionEndDate ||
-                      selectedInstitute.trialEndsAt
-                  )
-                : '—'
+              latestPayment
+                ? `${latestPayment.currencySymbol || '₹'}${latestPayment.amount ?? 0}`
+                : 'None'
             }
-            subtext="Current billing cycle end"
-          />
-          <MetricCard
-            label="Students"
-            value={formatNumber(selectedInstitute.studentCount ?? selectedInstitute.studentsCount ?? 0)}
-            subtext="Enrolled roster count"
-          />
-          <MetricCard
-            label="Created"
-            value={formatDate(selectedInstitute.createdAt) || '—'}
-            subtext={selectedInstitute.ownerName || 'Institute registration'}
+            icon={CreditCard}
+            tone={latestPayment?.status === 'captured' || latestPayment?.status === 'paid' ? 'ok' : 'default'}
+            subtext={
+              latestPayment
+                ? `${latestPayment.status || 'recorded'} • ${formatDate(latestPayment.createdAt)}`
+                : `Joined ${formatDate(selectedInstitute.createdAt) || '—'}`
+            }
           />
         </div>
 
@@ -511,6 +787,244 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
 
         {/* Tab 1: Overview & Profile */}
         {detailTab === 'overview' && (
+          <div className="space-y-5">
+            {/* Full Plan, Subscription, Trial, Payment & License Breakdown */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="panel p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                    Plan & Quotas
+                  </span>
+                  <Award className="w-4 h-4 text-brand" />
+                </div>
+                <div className="text-base font-display font-semibold text-ink">{planLabel}</div>
+                <div className="text-xs font-mono text-ink-secondary">
+                  {selectedInstitute.planTier || selectedInstitute.planId || 'No plan ID'}
+                  {matchedPlan ? ` • ${matchedPlan.currencySymbol || '₹'}${matchedPlan.price ?? 0}/${matchedPlan.durationDays || 30}d` : ''}
+                </div>
+                {matchedPlan?.quotas && (
+                  <div className="pt-2 border-t border-line text-[11px] text-ink-secondary space-y-0.5">
+                    <div>Max Students: <span className="font-mono text-ink">{matchedPlan.quotas.maxStudents < 0 || matchedPlan.quotas.maxStudents >= 999999 ? 'Unlimited' : matchedPlan.quotas.maxStudents}</span></div>
+                    <div>Max Batches: <span className="font-mono text-ink">{matchedPlan.quotas.maxBatches < 0 || matchedPlan.quotas.maxBatches >= 999999 ? 'Unlimited' : matchedPlan.quotas.maxBatches}</span></div>
+                    <div>Max Staff: <span className="font-mono text-ink">{matchedPlan.quotas.maxStaff < 0 || matchedPlan.quotas.maxStaff >= 999999 ? 'Unlimited' : matchedPlan.quotas.maxStaff}</span></div>
+                  </div>
+                )}
+              </div>
+
+              <div className="panel p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                    Subscription & Dates
+                  </span>
+                  <StatusBadge status={subStatus} />
+                </div>
+                <div className="text-xs font-mono text-ink-secondary break-all">
+                  {activeSub ? (
+                    <CopyId id={activeSub.id || activeSub._id} prefix="Sub:" maxLength={22} />
+                  ) : (
+                    'No subscription record'
+                  )}
+                </div>
+                <div className="pt-2 border-t border-line text-[11px] text-ink-secondary space-y-1">
+                  <div className="flex justify-between">
+                    <span>Bought / Started:</span>
+                    <span className="font-mono text-ink">{boughtAt ? formatDate(boughtAt) : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Expires On:</span>
+                    <span className={`font-mono ${isExpiredByDate ? 'text-danger font-semibold' : 'text-ink'}`}>
+                      {selectedInstitute.isLifetime ? 'Lifetime' : expiresAt ? formatDate(expiresAt) : '—'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                    Trial Details
+                  </span>
+                  <Clock className="w-4 h-4 text-info" />
+                </div>
+                <div>
+                  {trialStatus ? (
+                    <StatusBadge status={trialStatus} />
+                  ) : (
+                    <span className="text-sm font-medium text-ink-secondary">No trial on record</span>
+                  )}
+                </div>
+                <div className="pt-2 border-t border-line text-[11px] text-ink-secondary space-y-1">
+                  <div className="flex justify-between">
+                    <span>Trial Started:</span>
+                    <span className="font-mono text-ink">{trialStart ? formatDate(trialStart) : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Trial Ends:</span>
+                    <span className="font-mono text-ink">{trialEnd ? formatDate(trialEnd) : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Total Trials:</span>
+                    <span className="font-mono text-ink">{instTrials.length}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                    Payment & License
+                  </span>
+                  <CreditCard className="w-4 h-4 text-ok" />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-base font-display font-semibold text-ink">
+                    {latestPayment
+                      ? `${latestPayment.currencySymbol || '₹'}${latestPayment.amount ?? 0} ${latestPayment.currency || 'INR'}`
+                      : 'No payments'}
+                  </span>
+                  {latestPayment?.status && <StatusBadge status={latestPayment.status} />}
+                </div>
+                <div className="pt-2 border-t border-line text-[11px] text-ink-secondary space-y-1">
+                  <div className="flex justify-between">
+                    <span>Last Paid:</span>
+                    <span className="font-mono text-ink">
+                      {latestPayment?.createdAt ? formatDate(latestPayment.createdAt) : '—'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>License:</span>
+                    {licenseKey ? (
+                      <CopyId id={licenseKey} maxLength={18} />
+                    ) : (
+                      <span className="font-mono text-ink-muted">None</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Batches & Students Summary Card */}
+            <div className="panel overflow-hidden">
+              <div className="panel-header">
+                <div>
+                  <h2 className="text-sm font-display font-semibold text-ink">
+                    Batches & Students Overview ({totalBatches} Batches • {totalStudents} Students)
+                  </h2>
+                  <p className="text-xs text-ink-secondary mt-0.5">
+                    Live enrollment breakdown across batches for {selectedInstitute.name}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailTab('roster')}
+                  className="btn btn-sm btn-primary"
+                >
+                  View Full Roster
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {instRoster.loading ? (
+                <div className="p-6 text-center text-xs text-ink-muted">Loading batches and students...</div>
+              ) : instRoster.batches.length === 0 && instRoster.students.length === 0 ? (
+                <div className="p-6 text-center text-xs text-ink-muted">
+                  No batches or students recorded yet.
+                </div>
+              ) : (
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {instRoster.batches.map((b) => {
+                    const bNameLower = String(b.name || '').trim().toLowerCase();
+                    const matchedCount = instRoster.students.filter(
+                      (s) =>
+                        s.batchId === b.id ||
+                        String(s.batch || '').trim().toLowerCase() === bNameLower
+                    ).length;
+                    return (
+                      <button
+                        key={b.id || b.name}
+                        type="button"
+                        onClick={() => setDetailTab('roster')}
+                        className="text-left p-3.5 rounded-lg border border-line bg-subtle/40 hover:bg-subtle transition-colors space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-sm text-ink truncate">{b.name}</span>
+                          <span className="text-xs font-mono px-2 py-0.5 rounded bg-brand/10 text-brand border border-brand/20 shrink-0">
+                            {matchedCount} student{matchedCount === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-ink-secondary truncate">
+                          {[b.subject, b.startTime && b.endTime ? `${b.startTime}-${b.endTime}` : b.time]
+                            .filter(Boolean)
+                            .join(' • ') || 'No schedule set'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Subscription & Payment History */}
+            {(instSubscriptions.length > 0 || instPayments.length > 0) && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="panel overflow-hidden">
+                  <div className="panel-header">
+                    <h2 className="text-sm font-display font-semibold text-ink">
+                      Subscription History ({instSubscriptions.length})
+                    </h2>
+                  </div>
+                  <div className="divide-y divide-line">
+                    {instSubscriptions.length === 0 ? (
+                      <div className="p-4 text-xs text-ink-muted">No subscription records.</div>
+                    ) : (
+                      instSubscriptions.slice(0, 6).map((s) => (
+                        <div key={s.id || s._id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-medium text-ink truncate">
+                              {planNameById.get(String(s.planId || s.planTier || '').toLowerCase()) ||
+                                s.planId ||
+                                s.planTier ||
+                                'Plan'}
+                            </div>
+                            <div className="text-[11px] font-mono text-ink-secondary">
+                              {formatDate(s.startAt || s.activatedAt)} → {formatDate(s.endAt || s.validUntil)}
+                            </div>
+                          </div>
+                          <StatusBadge status={s.status || 'unknown'} />
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                <div className="panel overflow-hidden">
+                  <div className="panel-header">
+                    <h2 className="text-sm font-display font-semibold text-ink">
+                      Payment History ({instPayments.length})
+                    </h2>
+                  </div>
+                  <div className="divide-y divide-line">
+                    {instPayments.length === 0 ? (
+                      <div className="p-4 text-xs text-ink-muted">No payment records.</div>
+                    ) : (
+                      instPayments.slice(0, 6).map((p) => (
+                        <div key={p.id || p.orderId} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-medium text-ink">
+                              {p.currencySymbol || '₹'}{p.amount ?? 0} {p.currency || 'INR'}
+                            </div>
+                            <div className="text-[11px] font-mono text-ink-secondary truncate">
+                              {p.paymentId || p.orderId || p.id} • {formatDate(p.createdAt)}
+                            </div>
+                          </div>
+                          <StatusBadge status={p.status || 'unknown'} />
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <form onSubmit={handleSaveProfile} className="lg:col-span-8 panel overflow-hidden">
               <div className="panel-header">
@@ -714,6 +1228,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
               </div>
             </div>
           </div>
+          </div>
         )}
 
         {/* Tab 2: Students & Batches */}
@@ -793,12 +1308,20 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                         {canManage && (
                           <button
                             type="button"
+                            role="switch"
+                            aria-checked={item.allowed}
+                            aria-label={`${item.allowed ? 'Restrict' : 'Allow'} ${item.name}`}
                             disabled={actionLoading}
                             onClick={() => handleToggleQuickRestriction(item.key, item.allowed)}
-                            className={`btn btn-sm ${item.allowed ? 'btn-danger' : 'btn-ok'}`}
+                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50 ${
+                              item.allowed ? 'bg-ok' : 'bg-danger/70'
+                            }`}
                           >
-                            {item.allowed ? <X className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
-                            {item.allowed ? 'Restrict' : 'Allow'}
+                            <span
+                              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                                item.allowed ? 'translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
                           </button>
                         )}
                       </div>
@@ -878,136 +1401,6 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
           onNotify={onNotify}
         />
 
-        {/* Activate Plan Modal */}
-        <Modal
-          isOpen={planModalOpen}
-          onClose={() => setPlanModalOpen(false)}
-          title="Activate Plan"
-          description={`Assign and activate a subscription plan for ${selectedInstitute.name}.`}
-          footer={
-            <>
-              <button
-                type="button"
-                onClick={() => setPlanModalOpen(false)}
-                className="btn btn-md btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={handleActivatePlan}
-                className="btn btn-md btn-primary"
-              >
-                {actionLoading ? 'Activating...' : 'Activate Plan'}
-              </button>
-            </>
-          }
-        >
-          <form onSubmit={handleActivatePlan} className="space-y-4">
-            <div>
-              <label className="field-label">Subscription Plan</label>
-              <select
-                value={planForm.planId}
-                onChange={(e) => setPlanForm((p) => ({ ...p, planId: e.target.value }))}
-                className="field-select w-full"
-              >
-                {plans.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.id})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="field-label">Billing Cycle</label>
-                <select
-                  value={planForm.billingCycle}
-                  onChange={(e) =>
-                    setPlanForm((p) => ({
-                      ...p,
-                      billingCycle: e.target.value,
-                      durationDays: e.target.value === 'yearly' ? 365 : 30,
-                    }))
-                  }
-                  className="field-select w-full"
-                >
-                  <option value="monthly">Monthly</option>
-                  <option value="quarterly">Quarterly</option>
-                  <option value="yearly">Yearly</option>
-                </select>
-              </div>
-              <div>
-                <label className="field-label">Duration (Days)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={3650}
-                  value={planForm.durationDays}
-                  onChange={(e) => setPlanForm((p) => ({ ...p, durationDays: e.target.value }))}
-                  className="field-input font-mono tabular-nums"
-                />
-              </div>
-            </div>
-          </form>
-        </Modal>
-
-        {/* Grant Trial Modal */}
-        <Modal
-          isOpen={trialModalOpen}
-          onClose={() => setTrialModalOpen(false)}
-          title="Grant Trial Access"
-          description={`Start or extend an evaluation trial for ${selectedInstitute.name}.`}
-          footer={
-            <>
-              <button
-                type="button"
-                onClick={() => setTrialModalOpen(false)}
-                className="btn btn-md btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={handleGrantTrial}
-                className="btn btn-md btn-primary"
-              >
-                {actionLoading ? 'Granting...' : 'Grant Trial'}
-              </button>
-            </>
-          }
-        >
-          <form onSubmit={handleGrantTrial} className="space-y-4">
-            <div>
-              <label className="field-label">Trial Plan Tier</label>
-              <select
-                value={trialForm.planId}
-                onChange={(e) => setTrialForm((t) => ({ ...t, planId: e.target.value }))}
-                className="field-select w-full"
-              >
-                {plans.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="field-label">Trial Length (Days)</label>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={trialForm.durationDays}
-                onChange={(e) => setTrialForm((t) => ({ ...t, durationDays: e.target.value }))}
-                className="field-input font-mono tabular-nums"
-              />
-            </div>
-          </form>
-        </Modal>
-
         {/* Confirm Dialog */}
         <ConfirmDialog
           isOpen={Boolean(confirmAction)}
@@ -1032,61 +1425,194 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
       render: (row) => (
         <EntityCell
           name={row.name || 'Unnamed Institute'}
-          subtitle={row.email || row.phone}
+          subtitle={row.email}
           id={row.id}
           onClick={() => setSelectedId(row.id)}
         />
       ),
     },
     {
-      key: 'planTier',
-      label: 'Plan',
+      key: 'phone',
+      label: 'Contact',
       sortable: true,
-      sortValue: (row) => resolvePlanLabel(row),
       render: (row) => (
         <div>
-          <p className="text-sm font-medium text-ink">{resolvePlanLabel(row)}</p>
-          {row.subscriptionStatus && (
-            <p className="text-xs text-ink-muted capitalize">{row.subscriptionStatus}</p>
+          <p className="font-mono text-xs tabular-nums text-ink">{row.phone || '—'}</p>
+          {row.ownerName && (
+            <p className="text-[11px] text-ink-secondary truncate max-w-[160px]">{row.ownerName}</p>
           )}
         </div>
       ),
     },
     {
-      key: 'status',
-      label: 'Status',
+      key: 'planTier',
+      label: 'Plan & Billing',
       sortable: true,
-      render: (row) => <StatusBadge status={row.status || 'active'} />,
+      sortValue: (row) => resolvePlanLabel(row),
+      render: (row) => {
+        const subSt = String(row.licenseStatus || row.subscriptionStatus || 'unsubscribed').toLowerCase();
+        return (
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-ink">{resolvePlanLabel(row)}</p>
+            <StatusBadge status={subSt} />
+          </div>
+        );
+      },
+    },
+    {
+      key: 'studentsCount',
+      label: 'Students & Batches',
+      sortable: true,
+      sortValue: (row) => Number(row.studentsCount ?? row.studentCount ?? 0),
+      render: (row) => (
+        <div className="text-xs">
+          <span className="font-semibold text-ink tabular-nums">
+            {formatNumber(row.studentsCount ?? row.studentCount ?? 0)}
+          </span>{' '}
+          <span className="text-ink-secondary">students</span>
+          <div className="text-[11px] text-ink-muted tabular-nums">
+            {formatNumber(row.batchesCount ?? row.batchCount ?? 0)} batches
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      label: 'Account',
+      sortable: true,
+      render: (row) => <StatusBadge status={row.status || row.accountStatus || 'active'} />,
     },
     {
       key: 'expiresAt',
-      label: 'Expires / Trial End',
+      label: 'Joined / Expires',
       sortable: true,
-      sortValue: (row) => row.expiresAt || row.endAt || row.subscriptionEndDate || row.trialEndsAt || '',
-      render: (row) => (
-        <span className="font-mono text-xs tabular-nums text-ink-secondary">
-          {formatDate(row.expiresAt || row.endAt || row.subscriptionEndDate || row.trialEndsAt) || '—'}
-        </span>
-      ),
+      sortValue: (row) => row.validUntil || row.expiresAt || row.endAt || row.subscriptionEndDate || row.trialEndsAt || '',
+      render: (row) => {
+        const exp = row.validUntil || row.expiresAt || row.endAt || row.subscriptionEndDate || row.trialEndsAt;
+        const expired = Boolean(exp && Date.parse(exp) <= Date.now());
+        return (
+          <div className="font-mono text-xs tabular-nums">
+            <div className={expired ? 'text-danger font-medium' : 'text-ink'}>
+              {row.isLifetime ? 'Lifetime' : exp ? `Exp: ${formatDate(exp)}` : 'Exp: —'}
+            </div>
+            <div className="text-[11px] text-ink-muted">
+              {row.createdAt ? `Joined: ${formatDate(row.createdAt)}` : '—'}
+            </div>
+          </div>
+        );
+      },
     },
     {
       key: 'actions',
-      label: '',
+      label: 'Actions',
       align: 'right',
       render: (row) => (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setSelectedId(row.id);
-          }}
-          className="btn btn-sm btn-secondary"
-        >
-          Manage
-        </button>
+        <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => setSelectedId(row.id)}
+            className="btn btn-sm btn-secondary"
+          >
+            Manage
+          </button>
+          {canManageSubs && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedId(row.id);
+                setPlanModalOpen(true);
+              }}
+              className="btn btn-sm btn-primary"
+            >
+              Plan
+            </button>
+          )}
+        </div>
       ),
     },
   ];
+
+  if (createOpen) {
+    return (
+      <div className="space-y-6 max-w-3xl">
+        <PageHeader
+          backLabel="All Institutes"
+          onBack={() => setCreateOpen(false)}
+          title="Add New Institute"
+          description="Provision an institute record in RyuBreed Academia."
+        />
+        <form onSubmit={handleCreateInstitute} className="panel p-6 space-y-5">
+          <div>
+            <label className="field-label">Institute Name *</label>
+            <input
+              type="text"
+              required
+              value={createForm.name}
+              onChange={(e) => setCreateForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="Apex Academy"
+              className="field-input"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="field-label">Administrator Email</label>
+              <input
+                type="email"
+                value={createForm.email}
+                onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
+                placeholder="contact@academy.edu"
+                className="field-input"
+              />
+            </div>
+            <div>
+              <label className="field-label">Phone Number</label>
+              <input
+                type="text"
+                value={createForm.phone}
+                onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
+                placeholder="+91 98765 43210"
+                className="field-input"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="field-label">Owner / Principal Name</label>
+              <input
+                type="text"
+                value={createForm.ownerName}
+                onChange={(e) => setCreateForm((f) => ({ ...f, ownerName: e.target.value }))}
+                placeholder="Full name"
+                className="field-input"
+              />
+            </div>
+            <div>
+              <label className="field-label">Address</label>
+              <input
+                type="text"
+                value={createForm.address}
+                onChange={(e) => setCreateForm((f) => ({ ...f, address: e.target.value }))}
+                placeholder="City, State"
+                className="field-input"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="btn btn-md btn-secondary"
+            >
+              Cancel
+            </button>
+            <button type="submit" disabled={actionLoading} className="btn btn-md btn-primary">
+              {actionLoading ? 'Creating...' : 'Create Institute'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -1156,89 +1682,6 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
           </div>
         }
       />
-
-      {/* Create Institute Modal */}
-      <Modal
-        isOpen={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Add New Institute"
-        description="Provision an institute record in RyuBreed Academia."
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setCreateOpen(false)}
-              className="btn btn-md btn-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={actionLoading}
-              onClick={handleCreateInstitute}
-              className="btn btn-md btn-primary"
-            >
-              {actionLoading ? 'Creating...' : 'Create Institute'}
-            </button>
-          </>
-        }
-      >
-        <form onSubmit={handleCreateInstitute} className="space-y-4">
-          <div>
-            <label className="field-label">Institute Name *</label>
-            <input
-              type="text"
-              required
-              value={createForm.name}
-              onChange={(e) => setCreateForm((f) => ({ ...f, name: e.target.value }))}
-              placeholder="Apex Academy"
-              className="field-input"
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="field-label">Administrator Email</label>
-              <input
-                type="email"
-                value={createForm.email}
-                onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
-                placeholder="contact@academy.edu"
-                className="field-input"
-              />
-            </div>
-            <div>
-              <label className="field-label">Phone Number</label>
-              <input
-                type="text"
-                value={createForm.phone}
-                onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
-                placeholder="+91 98765 43210"
-                className="field-input"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="field-label">Owner / Principal Name</label>
-            <input
-              type="text"
-              value={createForm.ownerName}
-              onChange={(e) => setCreateForm((f) => ({ ...f, ownerName: e.target.value }))}
-              placeholder="Full name"
-              className="field-input"
-            />
-          </div>
-          <div>
-            <label className="field-label">Address</label>
-            <input
-              type="text"
-              value={createForm.address}
-              onChange={(e) => setCreateForm((f) => ({ ...f, address: e.target.value }))}
-              placeholder="City, State"
-              className="field-input"
-            />
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 }

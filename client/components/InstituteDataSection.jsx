@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, X, Eye, Plus, Edit3, Trash2, Save, Loader2 } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Search, X, Eye, Plus, Edit3, Trash2, Save, Loader2 } from 'lucide-react';
+import { StatusBadge } from './DataTable';
 import DetailsDialog from './DetailsDialog';
 import Modal, { ConfirmDialog } from './Modal';
 import { formatDate } from '../utils/format';
@@ -11,8 +12,6 @@ const ENTITIES = [
   { key: 'feePayments', label: 'Fee Payments' },
   { key: 'homeworks', label: 'Homeworks' },
   { key: 'tests', label: 'Tests' },
-  { key: 'studyMaterials', label: 'Study Materials' },
-  { key: 'lessonPlans', label: 'Lesson Plans' },
 ];
 
 // Entity-specific field definitions for validation and form generation
@@ -65,28 +64,27 @@ const ENTITY_FIELDS = {
     { key: 'durationMinutes', label: 'Duration (minutes)', type: 'number', required: false, min: 1 },
     { key: 'testType', label: 'Test Type', type: 'select', required: true, options: ['unit', 'midterm', 'final', 'quiz', 'practice'] },
   ],
-  studyMaterials: [
-    { key: 'title', label: 'Title', type: 'text', required: true },
-    { key: 'description', label: 'Description', type: 'textarea', required: false },
-    { key: 'subject', label: 'Subject', type: 'text', required: true },
-    { key: 'grade', label: 'Grade/Class', type: 'text', required: false },
-    { key: 'fileUrl', label: 'File URL', type: 'url', required: false },
-    { key: 'materialType', label: 'Material Type', type: 'select', required: true, options: ['pdf', 'video', 'link', 'document', 'presentation'] },
-  ],
-  lessonPlans: [
-    { key: 'title', label: 'Lesson Title', type: 'text', required: true },
-    { key: 'subject', label: 'Subject', type: 'text', required: true },
-    { key: 'grade', label: 'Grade/Class', type: 'text', required: true },
-    { key: 'topic', label: 'Topic', type: 'text', required: true },
-    { key: 'objectives', label: 'Learning Objectives', type: 'textarea', required: false },
-    { key: 'durationMinutes', label: 'Duration (minutes)', type: 'number', required: false, min: 1 },
-    { key: 'planDate', label: 'Lesson Date', type: 'date', required: true },
-  ],
 };
+
+function formatFieldLabel(key) {
+  return String(key || '')
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/_/g, ' ')
+    .replace(/^./, (c) => c.toUpperCase())
+    .trim();
+}
+
+function formatRupees(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '₹0';
+  return `₹${n.toLocaleString('en-IN')}`;
+}
 
 export default function InstituteDataSection({ instituteId, csrfToken, onNotify }) {
   const [entity, setEntity] = useState('staff');
   const [records, setRecords] = useState([]);
+  const [studentsMap, setStudentsMap] = useState(new Map());
+  const [batchesMap, setBatchesMap] = useState(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
@@ -128,6 +126,32 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
   }, [instituteId, entity]);
 
   useEffect(() => {
+    if (!instituteId) return;
+    let cancelled = false;
+    Promise.all([
+      fetch(`/api/institutes/${encodeURIComponent(instituteId)}/data/students`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`/api/institutes/${encodeURIComponent(instituteId)}/data/batches`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([sJson, bJson]) => {
+      if (cancelled) return;
+      const sMap = new Map();
+      for (const s of sJson?.records || []) {
+        if (s.id) sMap.set(String(s.id), s);
+        if (s.studentId) sMap.set(String(s.studentId), s);
+      }
+      const bMap = new Map();
+      for (const b of bJson?.records || []) {
+        if (b.id) bMap.set(String(b.id), b);
+        if (b.name) bMap.set(String(b.name).trim().toLowerCase(), b);
+      }
+      setStudentsMap(sMap);
+      setBatchesMap(bMap);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [instituteId]);
+
+  useEffect(() => {
     setSearch('');
     loadEntity(entity);
   }, [instituteId, entity, loadEntity]);
@@ -152,21 +176,83 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
     };
   }, [instituteId, entity, loadEntity]);
 
+  const enrichedRecords = useMemo(() => {
+    return records.map((rec) => {
+      const student = rec.studentId ? studentsMap.get(String(rec.studentId)) : null;
+      const batch =
+        (rec.batchId ? batchesMap.get(String(rec.batchId)) : null) ||
+        (rec.batch ? batchesMap.get(String(rec.batch).trim().toLowerCase()) : null) ||
+        (rec.batchName ? batchesMap.get(String(rec.batchName).trim().toLowerCase()) : null) ||
+        (student?.batch ? batchesMap.get(String(student.batch).trim().toLowerCase()) : null);
+
+      const resolvedBatchName =
+        rec.batchName || rec.batch || batch?.name || student?.batch || null;
+      const resolvedStudentName =
+        rec.studentName || student?.name || null;
+
+      if (entity === 'attendance') {
+        return {
+          ...rec,
+          studentName: resolvedStudentName || rec.studentId || '—',
+          batch: resolvedBatchName || '—',
+        };
+      }
+      if (entity === 'feeStructures') {
+        const amt = rec.amount ?? (rec.amountPaise ? Number(rec.amountPaise) / 100 : 0);
+        return {
+          ...rec,
+          batchName: resolvedBatchName || '—',
+          amount: amt,
+        };
+      }
+      if (entity === 'feePayments') {
+        const amt = rec.amount ?? (rec.amountPaise ? Number(rec.amountPaise) / 100 : 0);
+        const due = student?.feeDue ?? rec.feeDue ?? 0;
+        return {
+          ...rec,
+          studentName: resolvedStudentName || rec.studentId || '—',
+          batch: resolvedBatchName || '—',
+          amount: amt,
+          feeDue: due,
+          receiptNo: rec.receiptNo || rec.receiptNumber || rec.id,
+        };
+      }
+      if (entity === 'homeworks' || entity === 'tests') {
+        return {
+          ...rec,
+          batch: resolvedBatchName || '—',
+        };
+      }
+      return rec;
+    });
+  }, [records, entity, studentsMap, batchesMap]);
+
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return records;
-    return records.filter((rec) => {
+    if (!q) return enrichedRecords;
+    return enrichedRecords.filter((rec) => {
       try {
         return JSON.stringify(rec).toLowerCase().includes(q);
       } catch {
         return false;
       }
     });
-  }, [records, search]);
+  }, [enrichedRecords, search]);
 
   const previewKeys = useMemo(() => {
+    const entityPreferred = {
+      staff: ['name', 'role', 'email', 'phone'],
+      attendance: ['studentName', 'batch', 'date', 'status'],
+      feeStructures: ['batchName', 'amount', 'frequency', 'dueDay'],
+      feePayments: ['studentName', 'batch', 'amount', 'feeDue', 'paymentMethod', 'status'],
+      homeworks: ['title', 'batch', 'subject', 'deadline'],
+      tests: ['title', 'subject', 'batch', 'date'],
+    };
+    if (entityPreferred[entity]) {
+      return entityPreferred[entity];
+    }
     const preferred = ['name', 'title', 'email', 'phone', 'role', 'subject', 'status', 'amount', 'date', 'createdAt'];
-    const sample = records[0] || {};
+    const sample = enrichedRecords[0] || {};
     const available = Object.keys(sample).filter(
       (k) => k !== 'id' && sample[k] !== null && typeof sample[k] !== 'object'
     );
@@ -177,11 +263,21 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
       }
     }
     return chosen;
-  }, [records]);
+  }, [enrichedRecords, entity]);
 
   const renderCellValue = (key, value) => {
     if (value == null || value === '') return <span className="text-ink-muted">—</span>;
-    if (key.toLowerCase().includes('date') || key.toLowerCase().includes('at')) {
+    if (key === 'status') {
+      return <StatusBadge status={String(value)} />;
+    }
+    if (key === 'amount' || key === 'feeDue' || key === 'feePaid') {
+      return (
+        <span className={`font-mono text-xs font-medium ${key === 'feeDue' && Number(value) > 0 ? 'text-warn' : 'text-ink'}`}>
+          {formatRupees(value)}
+        </span>
+      );
+    }
+    if (key.toLowerCase().includes('date') || key.toLowerCase().includes('at') || key === 'deadline') {
       const formatted = formatDate(value);
       return <span className="font-mono text-xs tabular-nums text-ink-secondary">{formatted || String(value)}</span>;
     }
@@ -320,6 +416,172 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
 
   const currentFields = ENTITY_FIELDS[entity] || [];
   const entityLabel = ENTITIES.find(e => e.key === entity)?.label || entity;
+
+  // Inline full-page: Designed Record Details
+  if (selectedRecord) {
+    const skipKeys = new Set(['instituteId', 'amountPaise']);
+    const entries = Object.entries(selectedRecord).filter(([k]) => !skipKeys.has(k));
+    const formatDetailVal = (key, val) => {
+      if (val === null || val === undefined || val === '') {
+        return <span className="text-ink-muted">—</span>;
+      }
+      if (key === 'status') {
+        return <StatusBadge status={String(val)} />;
+      }
+      if (typeof val === 'boolean') {
+        return <StatusBadge status={val ? 'active' : 'inactive'} label={val ? 'Yes' : 'No'} />;
+      }
+      if (key === 'amount' || key === 'feeDue' || key === 'feePaid') {
+        return <span className="font-mono font-semibold text-ink">{formatRupees(val)}</span>;
+      }
+      if (
+        key.toLowerCase().includes('date') ||
+        key.toLowerCase().includes('at') ||
+        key === 'lastModified' ||
+        key === 'deadline'
+      ) {
+        const formatted = formatDate(val);
+        return <span className="font-mono text-ink">{formatted || String(val)}</span>;
+      }
+      if (Array.isArray(val)) {
+        if (val.length === 0) return <span className="text-ink-muted">None</span>;
+        return (
+          <div className="flex flex-wrap gap-1">
+            {val.map((item, i) => (
+              <span key={i} className="px-2 py-0.5 rounded bg-subtle border border-line text-[11px] font-mono text-ink">
+                {typeof item === 'object' ? JSON.stringify(item) : String(item)}
+              </span>
+            ))}
+          </div>
+        );
+      }
+      if (typeof val === 'object') {
+        const sec = val._seconds ?? val.seconds;
+        if (typeof sec === 'number') {
+          return <span className="font-mono text-ink">{formatDate(sec * 1000)}</span>;
+        }
+        return <span className="font-mono text-xs text-ink break-all">{JSON.stringify(val)}</span>;
+      }
+      return <span className="text-ink break-words">{String(val)}</span>;
+    };
+
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-line">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSelectedRecord(null)}
+              className="btn btn-sm btn-secondary shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back
+            </button>
+            <div className="min-w-0">
+              <h3 className="text-base font-display font-semibold text-ink truncate">
+                {selectedRecord.studentName ||
+                  selectedRecord.name ||
+                  selectedRecord.title ||
+                  selectedRecord.batchName ||
+                  `${entityLabel} Details`}
+              </h3>
+              <p className="text-xs font-mono text-ink-secondary">
+                Collection: {entityLabel} · ID: {selectedRecord.id || '—'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const rec = selectedRecord;
+              setSelectedRecord(null);
+              openEdit(rec);
+            }}
+            className="btn btn-sm btn-primary shrink-0"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            Edit {entityLabel}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {entries.map(([k, v]) => (
+            <div key={k} className="panel p-3.5 space-y-1">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                {formatFieldLabel(k)}
+              </div>
+              <div className="text-sm">{formatDetailVal(k, v)}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // Inline full-page: Create / Edit Record
+  if (createOpen || editOpen) {
+    const isEdit = editOpen;
+    return (
+      <div className="space-y-5 max-w-2xl">
+        <div className="flex items-center gap-3 pb-3 border-b border-line">
+          <button
+            type="button"
+            onClick={() => { setCreateOpen(false); setEditOpen(false); setEditingRecord(null); setFormData({}); }}
+            className="btn btn-sm btn-secondary"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
+          <h3 className="text-base font-display font-semibold text-ink">
+            {isEdit ? `Edit ${entityLabel}` : `Add ${entityLabel}`}
+          </h3>
+        </div>
+
+        <form onSubmit={isEdit ? handleEdit : handleCreate} className="panel p-5 space-y-4">
+          {currentFields.map((field) => (
+            <div key={field.key}>
+              <label className="field-label">{field.label} {field.required && <span className="text-danger">*</span>}</label>
+              {field.type === 'select' ? (
+                <select
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  className="field-select w-full"
+                >
+                  <option value="">Select...</option>
+                  {(field.options || []).map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                </select>
+              ) : field.type === 'textarea' ? (
+                <textarea
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  rows={3}
+                  className="field-input"
+                  placeholder={field.placeholder}
+                />
+              ) : (
+                <input
+                  type={field.type}
+                  value={formData[field.key] || ''}
+                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
+                  className="field-input"
+                  placeholder={field.placeholder}
+                  min={field.min}
+                  step={field.step}
+                />
+              )}
+            </div>
+          ))}
+          <div className="flex justify-end gap-2 pt-3 border-t border-line">
+            <button type="button" onClick={() => { setCreateOpen(false); setEditOpen(false); setEditingRecord(null); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
+            <button type="submit" disabled={actionLoading} className="btn btn-md btn-primary">
+              {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {actionLoading ? 'Saving...' : isEdit ? 'Save Changes' : `Create ${entityLabel}`}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -486,110 +748,6 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
         )}
       </div>
 
-      {/* Create Modal */}
-      <Modal
-        isOpen={createOpen}
-        onClose={() => { setCreateOpen(false); setFormData({}); }}
-        title={`Add ${entityLabel}`}
-        size="md"
-        footer={
-          <>
-            <button type="button" onClick={() => { setCreateOpen(false); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
-            <button type="button" onClick={handleCreate} disabled={actionLoading} className="btn btn-md btn-primary">
-              {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {actionLoading ? 'Creating...' : `Create ${entityLabel}`}
-            </button>
-          </>
-        }
-      >
-        <form onSubmit={handleCreate} className="space-y-4">
-          {currentFields.map((field) => (
-            <div key={field.key}>
-              <label className="field-label">{field.label} {field.required && <span className="text-danger">*</span>}</label>
-              {field.type === 'select' ? (
-                <select
-                  value={formData[field.key] || ''}
-                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
-                  className="field-select w-full"
-                >
-                  <option value="">Select...</option>
-                  {(field.options || []).map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                </select>
-              ) : field.type === 'textarea' ? (
-                <textarea
-                  value={formData[field.key] || ''}
-                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
-                  rows={3}
-                  className="field-input"
-                  placeholder={field.placeholder}
-                />
-              ) : (
-                <input
-                  type={field.type}
-                  value={formData[field.key] || ''}
-                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
-                  className="field-input"
-                  placeholder={field.placeholder}
-                  min={field.min}
-                  step={field.step}
-                />
-              )}
-            </div>
-          ))}
-        </form>
-      </Modal>
-
-      {/* Edit Modal */}
-      <Modal
-        isOpen={editOpen}
-        onClose={() => { setEditOpen(false); setEditingRecord(null); setFormData({}); }}
-        title={`Edit ${entityLabel}`}
-        size="md"
-        footer={
-          <>
-            <button type="button" onClick={() => { setEditOpen(false); setEditingRecord(null); setFormData({}); }} className="btn btn-md btn-secondary">Cancel</button>
-            <button type="button" onClick={handleEdit} disabled={actionLoading} className="btn btn-md btn-primary">
-              {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {actionLoading ? 'Saving...' : `Save Changes`}
-            </button>
-          </>
-        }
-      >
-        <form onSubmit={handleEdit} className="space-y-4">
-          {currentFields.map((field) => (
-            <div key={field.key}>
-              <label className="field-label">{field.label} {field.required && <span className="text-danger">*</span>}</label>
-              {field.type === 'select' ? (
-                <select
-                  value={formData[field.key] || ''}
-                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
-                  className="field-select w-full"
-                >
-                  <option value="">Select...</option>
-                  {(field.options || []).map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                </select>
-              ) : field.type === 'textarea' ? (
-                <textarea
-                  value={formData[field.key] || ''}
-                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
-                  rows={3}
-                  className="field-input"
-                  placeholder={field.placeholder}
-                />
-              ) : (
-                <input
-                  type={field.type}
-                  value={formData[field.key] || ''}
-                  onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
-                  className="field-input"
-                  placeholder={field.placeholder}
-                  min={field.min}
-                  step={field.step}
-                />
-              )}
-            </div>
-          ))}
-        </form>
-      </Modal>
-
       {/* Delete Confirm Dialog */}
       <ConfirmDialog
         isOpen={Boolean(deleteConfirm)}
@@ -601,19 +759,6 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
         variant="danger"
         loading={actionLoading}
       />
-
-      {/* Details Dialog */}
-      <DetailsDialog
-        isOpen={Boolean(selectedRecord)}
-        onClose={() => setSelectedRecord(null)}
-        title={`Record Details — ${selectedRecord?.id || entity}`}
-        subtitle={`Collection: ${entity}`}
-        size="lg"
-      >
-        <pre className="p-4 rounded-lg bg-elevated border border-line text-xs font-mono text-ink-secondary overflow-x-auto leading-relaxed">
-          {selectedRecord ? JSON.stringify(selectedRecord, null, 2) : ''}
-        </pre>
-      </DetailsDialog>
     </div>
   );
 }
