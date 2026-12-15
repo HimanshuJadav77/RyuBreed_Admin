@@ -368,6 +368,7 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
                 </p>
                 <p className="text-xs font-mono text-ink-muted truncate">
                   {row.feature_id || row.key || row.id}
+                  {row.route_key ? ` · ${row.route_key}` : ''}
                 </p>
               </div>
             ),

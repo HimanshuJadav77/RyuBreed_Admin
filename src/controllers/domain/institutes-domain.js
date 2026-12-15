@@ -186,7 +186,25 @@ export async function deleteInstitute(req, res) {
 
 export async function updateInstituteRestrictions(req, res) {
   try {
-    const { instituteId, restrictedFeatures } = req.body || {};
+    const body = req.body || {};
+    const { instituteId } = body;
+    if (!instituteId) {
+      return res.status(400).json({ success: false, error: 'instituteId is required.' });
+    }
+    let restrictedFeatures = body.restrictedFeatures;
+    if (
+      (!restrictedFeatures || typeof restrictedFeatures !== 'object' || Array.isArray(restrictedFeatures)) &&
+      body.featureKey
+    ) {
+      const key = String(body.featureKey).trim();
+      const allowed = body.allowed !== false;
+      restrictedFeatures = {
+        [key]: {
+          restricted: !allowed,
+          reason: body.reason || (!allowed ? 'Restricted by administrator' : 'Re-enabled by administrator'),
+        },
+      };
+    }
     const resp = await workerClient.updateInstituteRestrictions(
       instituteId,
       restrictedFeatures || {}

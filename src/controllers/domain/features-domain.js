@@ -16,7 +16,32 @@ export async function getFeatures(req, res) {
 
 export async function updateFeatures(req, res) {
   try {
-    const resp = await workerClient.updateFeatures(req.body?.features || {});
+    const body = req.body || {};
+    let featuresPayload = body.features;
+    if (
+      (!featuresPayload || typeof featuresPayload !== 'object' || Array.isArray(featuresPayload)) &&
+      (body.key || body.featureKey)
+    ) {
+      const featureId = String(body.key || body.featureKey).trim();
+      const enabledVal =
+        typeof body.enabled === 'boolean'
+          ? body.enabled
+          : typeof body.globallyEnabled === 'boolean'
+            ? body.globallyEnabled
+            : true;
+      featuresPayload = {
+        [featureId]: {
+          feature_id: featureId,
+          ...(body.name ? { feature_name: String(body.name).trim() } : {}),
+          ...(body.description !== undefined ? { description: String(body.description || '').trim() } : {}),
+          enabled: enabledVal,
+          globallyEnabled: enabledVal,
+          ...(body.minAppVersion !== undefined ? { minimum_app_version: body.minAppVersion || null } : {}),
+          ...(body.category ? { category: String(body.category).trim() } : {}),
+        },
+      };
+    }
+    const resp = await workerClient.updateFeatures(featuresPayload || {});
     return res.json({
       success: true,
       features: resp?.features || [],

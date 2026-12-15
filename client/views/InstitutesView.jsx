@@ -447,7 +447,11 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
   if (selectedInstitute) {
     const instId = selectedInstitute.id || selectedInstitute._id;
     const instStatus = String(selectedInstitute.status || selectedInstitute.accountStatus || 'active').toLowerCase();
-    const restrictionsMap = selectedInstitute.featureRestrictions || selectedInstitute.restrictions || {};
+    const restrictionsMap =
+      selectedInstitute.restrictedFeatures ||
+      selectedInstitute.featureRestrictions ||
+      selectedInstitute.restrictions ||
+      {};
     const restrictionEntries = Object.entries(restrictionsMap);
 
     const instSubscriptions = subscriptions.filter((s) => (s.instituteId || s.userId) === instId);
@@ -1277,6 +1281,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                           entry === false || entry?.allowed === false || entry?.restricted === true;
                         return {
                           key,
+                          routeKey: f.route_key || '',
                           name: f.feature_name || f.name || key,
                           allowed: !isBlocked,
                           reason: entry?.reason || '',
@@ -1284,6 +1289,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                       })
                     : restrictionEntries.map(([key, entry]) => ({
                         key,
+                        routeKey: '',
                         name: key,
                         allowed: !(entry === false || entry?.allowed === false || entry?.restricted === true),
                         reason: entry?.reason || '',
@@ -1297,6 +1303,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                         <p className="text-sm font-medium text-ink truncate">{item.name}</p>
                         <p className="text-xs font-mono text-ink-muted truncate">
                           {item.key}
+                          {item.routeKey ? ` · ${item.routeKey}` : ''}
                           {item.reason ? ` · ${item.reason}` : ''}
                         </p>
                       </div>
