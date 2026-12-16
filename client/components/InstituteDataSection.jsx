@@ -31,12 +31,13 @@ const ENTITY_FIELDS = {
     { key: 'notes', label: 'Notes', type: 'textarea', required: false },
   ],
   feeStructures: [
-    { key: 'name', label: 'Structure Name', type: 'text', required: true },
+    { key: 'batchId', label: 'Batch', type: 'text', required: false },
+    { key: 'name', label: 'Structure Name', type: 'text', required: false },
     { key: 'description', label: 'Description', type: 'textarea', required: false },
     { key: 'amount', label: 'Amount', type: 'number', required: true, min: 0, step: 0.01 },
     { key: 'currency', label: 'Currency', type: 'text', required: true, default: 'INR' },
     { key: 'frequency', label: 'Frequency', type: 'select', required: true, options: ['monthly', 'quarterly', 'annually', 'one-time'] },
-    { key: 'applicableGrades', label: 'Applicable Grades', type: 'text', required: false, placeholder: 'e.g., 1-5,9-12' },
+    { key: 'dueDay', label: 'Due Day', type: 'number', required: false, min: 1, max: 31 },
   ],
   feePayments: [
     { key: 'studentId', label: 'Student ID', type: 'text', required: true },
@@ -66,6 +67,19 @@ const ENTITY_FIELDS = {
   ],
 };
 
+function isDateFieldKey(key) {
+  const k = String(key || '');
+  return (
+    k === 'date' ||
+    k === 'deadline' ||
+    k === 'lastModified' ||
+    k.endsWith('Date') ||
+    k.endsWith('At') ||
+    k.endsWith('_at') ||
+    k.endsWith('_date')
+  );
+}
+
 function formatFieldLabel(key) {
   return String(key || '')
     .replace(/([A-Z])/g, ' $1')
@@ -85,6 +99,7 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
   const [records, setRecords] = useState([]);
   const [studentsMap, setStudentsMap] = useState(new Map());
   const [batchesMap, setBatchesMap] = useState(new Map());
+  const [batchesList, setBatchesList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
@@ -139,12 +154,15 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
         if (s.studentId) sMap.set(String(s.studentId), s);
       }
       const bMap = new Map();
-      for (const b of bJson?.records || []) {
+      const bArr = Array.isArray(bJson?.records) ? bJson.records : [];
+      for (const b of bArr) {
         if (b.id) bMap.set(String(b.id), b);
+        if (b.batchId) bMap.set(String(b.batchId), b);
         if (b.name) bMap.set(String(b.name).trim().toLowerCase(), b);
       }
       setStudentsMap(sMap);
       setBatchesMap(bMap);
+      setBatchesList(bArr);
     });
     return () => {
       cancelled = true;
@@ -177,19 +195,56 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
   }, [instituteId, entity, loadEntity]);
 
   const enrichedRecords = useMemo(() => {
+    const findBatchForRecord = (rec, student) => {
+      const candidates = [
+        rec.batchId,
+        rec.batch,
+        rec.batchName,
+        student?.batchId,
+        student?.batch,
+      ].filter(Boolean);
+
+      for (const c of candidates) {
+        const str = String(c).trim();
+        const found = batchesMap.get(str) || batchesMap.get(str.toLowerCase());
+        if (found) return found;
+      }
+
+      // Handle IDs like FEE-BAT-17961324 -> match batch ID starting with BAT-17961324
+      if (rec.id && String(rec.id).startsWith('FEE-')) {
+        const stripped = String(rec.id).slice(4);
+        const exact = batchesMap.get(stripped);
+        if (exact) return exact;
+        const prefixMatch = batchesList.find(
+          (b) =>
+            (b.id && (String(b.id).startsWith(stripped) || stripped.startsWith(String(b.id)))) ||
+            (b.batchId && (String(b.batchId).startsWith(stripped) || stripped.startsWith(String(b.batchId))))
+        );
+        if (prefixMatch) return prefixMatch;
+      }
+      return null;
+    };
+
     return records.map((rec) => {
       const student = rec.studentId ? studentsMap.get(String(rec.studentId)) : null;
-      const batch =
-        (rec.batchId ? batchesMap.get(String(rec.batchId)) : null) ||
-        (rec.batch ? batchesMap.get(String(rec.batch).trim().toLowerCase()) : null) ||
-        (rec.batchName ? batchesMap.get(String(rec.batchName).trim().toLowerCase()) : null) ||
-        (student?.batch ? batchesMap.get(String(student.batch).trim().toLowerCase()) : null);
+      const batch = findBatchForRecord(rec, student);
 
       const resolvedBatchName =
         rec.batchName || rec.batch || batch?.name || student?.batch || null;
       const resolvedStudentName =
         rec.studentName || student?.name || null;
 
+      if (entity === 'staff') {
+        const batchNames = Array.isArray(rec.batchIds)
+          ? rec.batchIds
+              .map((bid) => batchesMap.get(String(bid))?.name || bid)
+              .filter(Boolean)
+          : [];
+        return {
+          ...rec,
+          batches: batchNames.length > 0 ? batchNames.join(', ') : resolvedBatchName || '—',
+        };
+      }
       if (entity === 'attendance') {
         return {
           ...rec,
@@ -225,7 +280,7 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
       }
       return rec;
     });
-  }, [records, entity, studentsMap, batchesMap]);
+  }, [records, entity, studentsMap, batchesMap, batchesList]);
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -241,7 +296,7 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
 
   const previewKeys = useMemo(() => {
     const entityPreferred = {
-      staff: ['name', 'role', 'email', 'phone'],
+      staff: ['name', 'role', 'batches', 'email', 'phone'],
       attendance: ['studentName', 'batch', 'date', 'status'],
       feeStructures: ['batchName', 'amount', 'frequency', 'dueDay'],
       feePayments: ['studentName', 'batch', 'amount', 'feeDue', 'paymentMethod', 'status'],
@@ -277,7 +332,7 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
         </span>
       );
     }
-    if (key.toLowerCase().includes('date') || key.toLowerCase().includes('at') || key === 'deadline') {
+    if (isDateFieldKey(key)) {
       const formatted = formatDate(value);
       return <span className="font-mono text-xs tabular-nums text-ink-secondary">{formatted || String(value)}</span>;
     }
@@ -434,12 +489,7 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
       if (key === 'amount' || key === 'feeDue' || key === 'feePaid') {
         return <span className="font-mono font-semibold text-ink">{formatRupees(val)}</span>;
       }
-      if (
-        key.toLowerCase().includes('date') ||
-        key.toLowerCase().includes('at') ||
-        key === 'lastModified' ||
-        key === 'deadline'
-      ) {
+      if (isDateFieldKey(key)) {
         const formatted = formatDate(val);
         return <span className="font-mono text-ink">{formatted || String(val)}</span>;
       }
@@ -541,7 +591,32 @@ export default function InstituteDataSection({ instituteId, csrfToken, onNotify 
           {currentFields.map((field) => (
             <div key={field.key}>
               <label className="field-label">{field.label} {field.required && <span className="text-danger">*</span>}</label>
-              {field.type === 'select' ? (
+              {field.key === 'batchId' ? (
+                <select
+                  value={formData.batchId || ''}
+                  onChange={(e) => {
+                    const selectedId = e.target.value;
+                    const matched = batchesList.find((b) => String(b.id || b.batchId) === selectedId);
+                    setFormData((f) => ({
+                      ...f,
+                      batchId: selectedId,
+                      batchName: matched?.name || f.batchName || '',
+                      batch: matched?.name || f.batch || '',
+                    }));
+                  }}
+                  className="field-select w-full"
+                >
+                  <option value="">Select Batch...</option>
+                  {batchesList.map((b) => {
+                    const bId = String(b.id || b.batchId);
+                    return (
+                      <option key={bId} value={bId}>
+                        {b.name || bId}{b.subject ? ` (${b.subject})` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              ) : field.type === 'select' ? (
                 <select
                   value={formData[field.key] || ''}
                   onChange={(e) => setFormData(f => ({ ...f, [field.key]: e.target.value }))}
