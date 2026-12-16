@@ -2,6 +2,69 @@ import { getFirestore, getAuth } from '../../config/firebase.js';
 import { workerClient } from '../../services/worker-api.js';
 import { hasDirectFirestoreAccess, normalizeTimestamp, isJsonRequest } from './dashboard-domain.js';
 
+async function enrichRecordsWithInstituteInfo(records) {
+  if (!hasDirectFirestoreAccess() || !Array.isArray(records) || records.length === 0) {
+    return records;
+  }
+  try {
+    const db = getFirestore();
+    const uniqueIds = Array.from(
+      new Set(records.map((r) => r.instituteId || r.userId).filter(Boolean))
+    );
+    if (uniqueIds.length === 0) return records;
+
+    const instituteRefs = uniqueIds.map((id) => db.collection('institutes').doc(id));
+    const instituteSnaps = await db.getAll(...instituteRefs);
+    const instInfoMap = new Map();
+
+    instituteSnaps.forEach((snap, idx) => {
+      const id = uniqueIds[idx];
+      if (snap && snap.exists) {
+        const d = snap.data() || {};
+        instInfoMap.set(id, {
+          name: d.name || d.instituteName || null,
+          email: d.email || null,
+          phone: d.phone || null,
+          accountStatus: d.accountStatus || d.status || null,
+        });
+      }
+    });
+
+    const missingIds = uniqueIds.filter((id) => !instInfoMap.has(id));
+    if (missingIds.length > 0) {
+      const userRefs = missingIds.map((id) => db.collection('users').doc(id));
+      const userSnaps = await db.getAll(...userRefs);
+      userSnaps.forEach((snap, idx) => {
+        const id = missingIds[idx];
+        if (snap && snap.exists) {
+          const d = snap.data() || {};
+          instInfoMap.set(id, {
+            name: d.instituteName || d.name || d.displayName || null,
+            email: d.email || null,
+            phone: d.phone || d.phoneNumber || null,
+            accountStatus: d.status || null,
+          });
+        }
+      });
+    }
+
+    return records.map((r) => {
+      const key = r.instituteId || r.userId;
+      const info = key ? instInfoMap.get(key) : null;
+      if (!info) return r;
+      return {
+        ...r,
+        instituteName: r.instituteName || info.name || undefined,
+        instituteEmail: r.instituteEmail || info.email || undefined,
+        institutePhone: r.institutePhone || info.phone || undefined,
+        instituteAccountStatus: r.instituteAccountStatus || info.accountStatus || undefined,
+      };
+    });
+  } catch {
+    return records;
+  }
+}
+
 export async function getSubscriptions(req, res) {
   const statusFilter = req.query.status || 'all';
   try {
@@ -36,68 +99,7 @@ export async function getSubscriptions(req, res) {
       endAt: normalizeTimestamp(s.endAt || s.validUntil || s.endDate),
     }));
 
-    // Enrich subscriptions with institute name/email/phone from Firestore/Auth if missing
-    // Batch N+1 Firestore reads using db.getAll() for institute documents
-    if (hasDirectFirestoreAccess() && subscriptions.length > 0) {
-      try {
-        const db = getFirestore();
-        const uniqueIds = Array.from(
-          new Set(subscriptions.map((s) => s.instituteId || s.userId).filter(Boolean))
-        );
-
-        // Batch read institute documents using getAll()
-        const instituteRefs = uniqueIds.map(id => db.collection('institutes').doc(id));
-        const instituteSnaps = instituteRefs.length > 0 ? await db.getAll(...instituteRefs) : [];
-        const instInfoMap = new Map();
-
-        instituteSnaps.forEach((snap, idx) => {
-          const id = uniqueIds[idx];
-          if (snap && snap.exists) {
-            const d = snap.data() || {};
-            instInfoMap.set(id, {
-              name: d.name || d.instituteName || null,
-              email: d.email || null,
-              phone: d.phone || null,
-              accountStatus: d.accountStatus || d.status || null,
-            });
-          }
-        });
-
-        // For any missing institutes, try users collection as fallback
-        const missingIds = uniqueIds.filter(id => !instInfoMap.has(id));
-        if (missingIds.length > 0) {
-          const userRefs = missingIds.map(id => db.collection('users').doc(id));
-          const userSnaps = await db.getAll(...userRefs);
-          userSnaps.forEach((snap, idx) => {
-            const id = missingIds[idx];
-            if (snap && snap.exists) {
-              const d = snap.data() || {};
-              instInfoMap.set(id, {
-                name: d.instituteName || d.name || d.displayName || null,
-                email: d.email || null,
-                phone: d.phone || d.phoneNumber || null,
-                accountStatus: d.status || null,
-              });
-            }
-          });
-        }
-
-        subscriptions = subscriptions.map((s) => {
-          const key = s.instituteId || s.userId;
-          const info = key ? instInfoMap.get(key) : null;
-          if (!info) return s;
-          return {
-            ...s,
-            instituteName: s.instituteName || info.name || undefined,
-            instituteEmail: s.instituteEmail || info.email || undefined,
-            institutePhone: s.institutePhone || info.phone || undefined,
-            instituteAccountStatus: s.instituteAccountStatus || info.accountStatus || undefined,
-          };
-        });
-      } catch {
-        // Non-blocking enrichment
-      }
-    }
+    subscriptions = await enrichRecordsWithInstituteInfo(subscriptions);
 
     if (isJsonRequest(req)) {
       return res.json({
@@ -224,7 +226,8 @@ export async function revokeSubscription(req, res) {
 export async function listPayments(req, res) {
   try {
     const resp = await workerClient.listPayments(req.query?.instituteId);
-    return res.json({ success: true, payments: resp?.data || [] });
+    const enriched = await enrichRecordsWithInstituteInfo(resp?.data || []);
+    return res.json({ success: true, payments: enriched });
   } catch (e) {
     return res.status(502).json({ success: false, error: e.message });
   }
@@ -233,7 +236,13 @@ export async function listPayments(req, res) {
 export async function listTrials(req, res) {
   try {
     const resp = await workerClient.listTrials(req.query?.instituteId);
-    return res.json({ success: true, trials: resp?.data || [] });
+    const rawTrials = (resp?.data || []).map((t) => ({
+      ...t,
+      startedAt: normalizeTimestamp(t.trialStartedAt || t.startedAt || t.startAt || t.startDate || t.createdAt),
+      expiresAt: normalizeTimestamp(t.expiresAt || t.trialEndsAt || t.endAt || t.validUntil || t.trialEndDate || t.endDate),
+    }));
+    const enriched = await enrichRecordsWithInstituteInfo(rawTrials);
+    return res.json({ success: true, trials: enriched });
   } catch (e) {
     return res.status(502).json({ success: false, error: e.message });
   }

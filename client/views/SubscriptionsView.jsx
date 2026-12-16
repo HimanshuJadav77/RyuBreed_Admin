@@ -30,6 +30,7 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
 
   const [selectedSub, setSelectedSub] = useState(null);
   const [selectedPayment, setSelectedPayment] = useState(null);
+  const [selectedTrial, setSelectedTrial] = useState(null);
   const [extendModalOpen, setExtendModalOpen] = useState(false);
   const [extendDays, setExtendDays] = useState(30);
   const [extendReason, setExtendReason] = useState('');
@@ -41,10 +42,12 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [subRes, payRes, trialRes] = await Promise.all([
+      const [subRes, payRes, trialRes, instRes, planRes] = await Promise.all([
         fetch('/api/subscriptions', { credentials: 'same-origin' }),
         fetch('/api/payments', { credentials: 'same-origin' }),
         fetch('/api/trials', { credentials: 'same-origin' }),
+        fetch('/api/institutes', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(() => null),
+        fetch('/api/plans', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(() => null),
       ]);
       const [subJson, payJson, trialJson] = await Promise.all([
         subRes.json(),
@@ -54,10 +57,50 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
       if (!subRes.ok || subJson.success === false) {
         throw new Error(subJson.error || 'Failed to load subscriptions');
       }
-      const nextSubs = Array.isArray(subJson.subscriptions) ? subJson.subscriptions : [];
+
+      const instMap = new Map();
+      if (instRes?.ok) {
+        const instJson = await instRes.json().catch(() => null);
+        for (const inst of instJson?.institutes || []) {
+          const id = inst.id || inst._id || inst.instituteId;
+          if (id) instMap.set(String(id), inst);
+        }
+      }
+      const planMap = new Map();
+      if (planRes?.ok) {
+        const planJson = await planRes.json().catch(() => null);
+        for (const p of planJson?.plans || []) {
+          if (p.id) planMap.set(String(p.id).toLowerCase(), p.name || p.id);
+        }
+      }
+
+      const enrichRow = (row) => {
+        const inst = instMap.get(String(row.instituteId || row.userId || ''));
+        const pId = String(row.planId || row.planTier || '').toLowerCase();
+        return {
+          ...row,
+          instituteName: row.instituteName || inst?.name || undefined,
+          instituteEmail: row.instituteEmail || inst?.email || undefined,
+          institutePhone: row.institutePhone || inst?.phone || undefined,
+          planName: row.planName || (pId ? planMap.get(pId) : undefined) || undefined,
+        };
+      };
+
+      const nextSubs = (Array.isArray(subJson.subscriptions) ? subJson.subscriptions : []).map(enrichRow);
+      const nextPayments = (Array.isArray(payJson.payments) ? payJson.payments : []).map(enrichRow);
+      const nextTrials = (Array.isArray(trialJson.trials) ? trialJson.trials : []).map((t) => {
+        const e = enrichRow(t);
+        return {
+          ...e,
+          startedAt: e.startedAt || e.trialStartedAt || e.startAt || e.startDate || e.createdAt || null,
+          expiresAt:
+            e.expiresAt || e.trialEndsAt || e.endAt || e.validUntil || e.trialEndDate || e.endDate || null,
+        };
+      });
+
       setSubscriptions(nextSubs);
-      setPayments(Array.isArray(payJson.payments) ? payJson.payments : []);
-      setTrials(Array.isArray(trialJson.trials) ? trialJson.trials : []);
+      setPayments(nextPayments);
+      setTrials(nextTrials);
 
       if (selectedSub) {
         const refreshed = nextSubs.find(
@@ -120,7 +163,7 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
     const ongoingTrials = trials.filter((t) => {
       const status = String(t.status || '').toLowerCase();
       if (status === 'trial') return true;
-      const end = t.endAt || t.trialEndDate || t.endDate;
+      const end = t.expiresAt || t.trialEndsAt || t.endAt || t.validUntil || t.trialEndDate || t.endDate;
       if (!end) return false;
       const ms = new Date(end).getTime() - Date.now();
       return ms > 0;
@@ -128,7 +171,7 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
     const completedTrials = trials.filter((t) => {
       const status = String(t.status || '').toLowerCase();
       if (status === 'expired' || status === 'cancelled' || status === 'revoked') return true;
-      const end = t.endAt || t.trialEndDate || t.endDate;
+      const end = t.expiresAt || t.trialEndsAt || t.endAt || t.validUntil || t.trialEndDate || t.endDate;
       if (!end) return status !== 'trial' && status !== 'active';
       const ms = new Date(end).getTime() - Date.now();
       return ms <= 0;
@@ -149,16 +192,161 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
     return trials.filter((t) => {
       const status = String(t.status || '').toLowerCase();
       if (filter === 'ongoing') {
-        const end = t.endAt || t.trialEndDate || t.endDate;
+        const end = t.expiresAt || t.trialEndsAt || t.endAt || t.validUntil || t.trialEndDate || t.endDate;
         if (!end) return status === 'trial';
         return new Date(end).getTime() > Date.now() && status === 'trial';
       } else {
-        const end = t.endAt || t.trialEndDate || t.endDate;
+        const end = t.expiresAt || t.trialEndsAt || t.endAt || t.validUntil || t.trialEndDate || t.endDate;
         if (!end) return status !== 'trial' && status !== 'active';
         return new Date(end).getTime() <= Date.now() || status !== 'trial' && status !== 'active';
       }
     });
   }, [trials, trialFilter]);
+
+  // ==================== PAYMENT DETAILS INLINE VIEW ====================
+  if (selectedPayment) {
+    const payStatus = String(selectedPayment.status || 'pending').toLowerCase();
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          backLabel="Back to Payments"
+          onBack={() => setSelectedPayment(null)}
+          title={`Payment — ${selectedPayment.instituteName || selectedPayment.instituteId || 'Transaction'}`}
+          meta={<StatusBadge status={payStatus} />}
+          description={
+            <span className="inline-flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
+              <CopyId id={selectedPayment.id || selectedPayment.paymentId || selectedPayment.orderId} prefix="Ref:" maxLength={24} />
+              {selectedPayment.instituteId && <CopyId id={selectedPayment.instituteId} prefix="Institute:" maxLength={20} />}
+            </span>
+          }
+          actions={
+            canManage && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  const ok = await postAction(
+                    '/api/payments/reconcile',
+                    {
+                      paymentId: selectedPayment.id || selectedPayment.paymentId,
+                      instituteId: selectedPayment.instituteId,
+                    },
+                    'Payment reconciliation triggered'
+                  );
+                  if (ok) setSelectedPayment(null);
+                }}
+                className="btn btn-md btn-primary"
+              >
+                {busy ? 'Reconciling...' : 'Reconcile Payment'}
+              </button>
+            )
+          }
+        />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <MetricCard
+            label="Amount Paid"
+            value={formatCurrency(selectedPayment.amount, selectedPayment.currency || 'INR')}
+            icon={CreditCard}
+            tone={['paid', 'captured', 'succeeded', 'completed'].includes(payStatus) ? 'ok' : 'default'}
+            subtext={`Status: ${selectedPayment.status || 'pending'}`}
+          />
+          <MetricCard
+            label="Plan / Batch"
+            value={selectedPayment.planName || selectedPayment.batchName || selectedPayment.batch || selectedPayment.planId || '—'}
+            subtext={selectedPayment.billingCycle || selectedPayment.paymentMethod || 'Payment record'}
+          />
+          <MetricCard
+            label="Institute"
+            value={selectedPayment.instituteName || selectedPayment.instituteId || '—'}
+            subtext={selectedPayment.instituteEmail || selectedPayment.institutePhone || 'Account'}
+          />
+          <MetricCard
+            label="Recorded At"
+            value={formatDate(selectedPayment.createdAt || selectedPayment.paidAt) || '—'}
+            icon={Clock}
+            subtext={selectedPayment.paymentMethod ? `Method: ${selectedPayment.paymentMethod}` : 'Gateway transaction'}
+          />
+        </div>
+
+        <div className="panel p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+          <div><span className="text-ink-muted block">Order ID</span><p className="font-mono text-ink mt-0.5 break-all">{selectedPayment.orderId || '—'}</p></div>
+          <div><span className="text-ink-muted block">Payment ID</span><p className="font-mono text-ink mt-0.5 break-all">{selectedPayment.paymentId || selectedPayment.id || '—'}</p></div>
+          <div><span className="text-ink-muted block">Currency</span><p className="font-mono text-ink mt-0.5">{selectedPayment.currency || 'INR'}</p></div>
+          <div><span className="text-ink-muted block">Payment Method</span><p className="text-ink mt-0.5 capitalize">{selectedPayment.paymentMethod || '—'}</p></div>
+          <div><span className="text-ink-muted block">Plan / Batch</span><p className="text-ink mt-0.5">{selectedPayment.planName || selectedPayment.batchName || selectedPayment.batch || selectedPayment.planId || '—'}</p></div>
+          <div><span className="text-ink-muted block">Webhook Processed</span><p className="text-ink mt-0.5">{selectedPayment.webhookProcessed ? 'Yes' : 'No'}</p></div>
+          {selectedPayment.failureReason && (
+            <div className="sm:col-span-2 lg:col-span-3"><span className="text-ink-muted block">Failure Reason</span><p className="text-danger mt-0.5">{selectedPayment.failureReason}</p></div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== TRIAL DETAILS INLINE VIEW ====================
+  if (selectedTrial) {
+    const trialStatus = String(selectedTrial.status || 'trial').toLowerCase();
+    const tStart = selectedTrial.startedAt || selectedTrial.trialStartedAt || selectedTrial.startAt || selectedTrial.startDate || selectedTrial.createdAt;
+    const tEnd = selectedTrial.expiresAt || selectedTrial.trialEndsAt || selectedTrial.endAt || selectedTrial.validUntil || selectedTrial.trialEndDate || selectedTrial.endDate;
+    const daysLeft = tEnd ? Math.ceil((new Date(tEnd).getTime() - Date.now()) / (1000 * 60 * 60 * 24)) : null;
+
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          backLabel="Back to Trials"
+          onBack={() => setSelectedTrial(null)}
+          title={`Trial — ${selectedTrial.instituteName || selectedTrial.instituteId || 'Institute'}`}
+          meta={<StatusBadge status={trialStatus} />}
+          description={
+            <span className="inline-flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
+              <CopyId id={selectedTrial.instituteId || selectedTrial.id} prefix="Institute:" maxLength={24} />
+              {selectedTrial.instituteEmail && <span>{selectedTrial.instituteEmail}</span>}
+              {selectedTrial.institutePhone && <span className="font-mono">{selectedTrial.institutePhone}</span>}
+            </span>
+          }
+        />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <MetricCard
+            label="Trial Tier / Plan"
+            value={selectedTrial.planName || selectedTrial.planId || 'Standard'}
+            subtext={`Status: ${selectedTrial.status || 'trial'}`}
+          />
+          <MetricCard
+            label="Started On"
+            value={tStart ? formatDate(tStart) : '—'}
+            icon={Clock}
+            subtext="Trial activation date"
+          />
+          <MetricCard
+            label="Ends On"
+            value={tEnd ? formatDate(tEnd) : '—'}
+            icon={Clock}
+            tone={daysLeft !== null && daysLeft <= 0 ? 'danger' : daysLeft !== null && daysLeft <= 3 ? 'warn' : 'brand'}
+            subtext={daysLeft !== null ? (daysLeft > 0 ? `${daysLeft} days remaining` : 'Expired') : 'Trial end date'}
+          />
+          <MetricCard
+            label="Institute"
+            value={selectedTrial.instituteName || selectedTrial.instituteId || '—'}
+            subtext={selectedTrial.instituteEmail || 'Registered institute'}
+          />
+        </div>
+
+        <div className="panel p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+          <div><span className="text-ink-muted block">Trial Record ID</span><p className="font-mono text-ink mt-0.5 break-all">{selectedTrial.id || selectedTrial._id || '—'}</p></div>
+          <div><span className="text-ink-muted block">Institute Name</span><p className="font-medium text-ink mt-0.5">{selectedTrial.instituteName || '—'}</p></div>
+          <div><span className="text-ink-muted block">Institute ID</span><p className="font-mono text-ink mt-0.5 break-all">{selectedTrial.instituteId || '—'}</p></div>
+          <div><span className="text-ink-muted block">Plan / Tier</span><p className="text-ink mt-0.5">{selectedTrial.planName || selectedTrial.planId || 'Standard'}</p></div>
+          <div><span className="text-ink-muted block">Batch / Scope</span><p className="text-ink mt-0.5">{selectedTrial.batchName || selectedTrial.batch || 'All Batches'}</p></div>
+          <div><span className="text-ink-muted block">License Key</span><p className="font-mono text-ink mt-0.5 break-all">{selectedTrial.licenseKey || '—'}</p></div>
+          <div><span className="text-ink-muted block">Started On</span><p className="font-mono text-ink mt-0.5">{tStart ? formatDate(tStart, true) : '—'}</p></div>
+          <div><span className="text-ink-muted block">Ends On</span><p className="font-mono text-ink mt-0.5">{tEnd ? formatDate(tEnd, true) : '—'}</p></div>
+          <div><span className="text-ink-muted block">Duration</span><p className="font-mono text-ink mt-0.5">{selectedTrial.durationDays ? `${selectedTrial.durationDays} days` : '—'}</p></div>
+        </div>
+      </div>
+    );
+  }
 
   // ==================== SUBSCRIPTION INSPECTOR VIEW ====================
   if (selectedSub) {
@@ -635,8 +823,22 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
               render: (row) => (
                 <EntityCell
                   name={row.instituteName || row.instituteId}
-                  subtitle={row.planName || row.planId}
+                  subtitle={row.instituteEmail || row.planName || row.planId}
+                  id={row.instituteId}
                 />
+              ),
+            },
+            {
+              key: 'planName',
+              label: 'Plan / Batch',
+              sortable: true,
+              render: (row) => (
+                <div className="text-xs">
+                  <p className="font-medium text-ink">{row.planName || row.planId || '—'}</p>
+                  {(row.batchName || row.batch) && (
+                    <p className="text-ink-muted">{row.batchName || row.batch}</p>
+                  )}
+                </div>
               ),
             },
             {
@@ -672,7 +874,10 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
               render: (row) => (
                 <button
                   type="button"
-                  onClick={() => setSelectedPayment(row)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedPayment(row);
+                  }}
                   className="btn btn-sm btn-secondary"
                 >
                   <Receipt className="w-3.5 h-3.5" />
@@ -684,6 +889,7 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
           data={payments}
           loading={loading}
           searchPlaceholder="Search payments by reference, institute, or status..."
+          onRowClick={(row) => setSelectedPayment(row)}
           emptyTitle="No payment records found"
         />
       )}
@@ -704,9 +910,14 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
             },
             {
               key: 'planName',
-              label: 'Trial Tier',
+              label: 'Trial Tier / Batch',
               render: (row) => (
-                <span className="text-sm text-ink">{row.planName || row.planId || 'Standard'}</span>
+                <div className="text-xs">
+                  <span className="text-sm font-medium text-ink">{row.planName || row.planId || 'Standard'}</span>
+                  {(row.batchName || row.batch) && (
+                    <p className="text-ink-muted">{row.batchName || row.batch}</p>
+                  )}
+                </div>
               ),
             },
             {
@@ -720,91 +931,43 @@ export default function SubscriptionsView({ user, csrfToken, onNotify }) {
               sortable: true,
               render: (row) => (
                 <span className="font-mono text-xs tabular-nums text-ink-secondary">
-                  {formatDate(row.expiresAt || row.trialEndDate || row.endDate) || '—'}
+                  {formatDate(
+                    row.expiresAt ||
+                      row.trialEndsAt ||
+                      row.endAt ||
+                      row.validUntil ||
+                      row.trialEndDate ||
+                      row.endDate
+                  ) || '—'}
                 </span>
+              ),
+            },
+            {
+              key: 'actions',
+              label: '',
+              align: 'right',
+              render: (row) => (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedTrial(row);
+                  }}
+                  className="btn btn-sm btn-secondary"
+                >
+                  Details
+                </button>
               ),
             },
           ]}
           data={filteredTrials}
           loading={loading}
           searchPlaceholder="Search active trials..."
+          onRowClick={(row) => setSelectedTrial(row)}
           emptyTitle="No trials found"
           emptyDescription={trialFilter === 'ongoing' ? 'No ongoing trials' : 'No completed/expired trials'}
         />
       )}
-
-      {/* Payment Details & Reconcile Modal */}
-      <Modal
-        isOpen={Boolean(selectedPayment)}
-        onClose={() => setSelectedPayment(null)}
-        title="Payment Transaction Details"
-        description={selectedPayment?.id || selectedPayment?.paymentId || ''}
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setSelectedPayment(null)}
-              className="btn btn-md btn-secondary"
-            >
-              Close
-            </button>
-            {canManage && selectedPayment && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async () => {
-                  const ok = await postAction(
-                    '/api/payments/reconcile',
-                    {
-                      paymentId: selectedPayment.id || selectedPayment.paymentId,
-                      instituteId: selectedPayment.instituteId,
-                    },
-                    'Payment reconciliation triggered'
-                  );
-                  if (ok) setSelectedPayment(null);
-                }}
-                className="btn btn-md btn-primary"
-              >
-                {busy ? 'Reconciling...' : 'Reconcile Payment'}
-              </button>
-            )}
-          </>
-        }
-      >
-        {selectedPayment && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-lg bg-elevated border border-line text-xs">
-              <div>
-                <span className="text-ink-muted block">Institute</span>
-                <span className="font-medium text-ink mt-0.5 block">
-                  {selectedPayment.instituteName || selectedPayment.instituteId || '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-ink-muted block">Amount</span>
-                <span className="font-mono font-semibold text-ink mt-0.5 block tabular-nums">
-                  {formatCurrency(selectedPayment.amount, selectedPayment.currency || 'INR')}
-                </span>
-              </div>
-              <div>
-                <span className="text-ink-muted block">Status</span>
-                <div className="mt-1">
-                  <StatusBadge status={selectedPayment.status || 'pending'} />
-                </div>
-              </div>
-              <div>
-                <span className="text-ink-muted block">Recorded</span>
-                <span className="font-mono text-ink-secondary mt-0.5 block tabular-nums">
-                  {formatDate(selectedPayment.createdAt || selectedPayment.paidAt, true) || '—'}
-                </span>
-              </div>
-            </div>
-            <pre className="p-3.5 rounded-lg bg-elevated border border-line text-[11px] font-mono text-ink-secondary overflow-x-auto max-h-60">
-              {JSON.stringify(selectedPayment, null, 2)}
-            </pre>
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }
