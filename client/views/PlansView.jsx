@@ -9,6 +9,7 @@ import {
   Layers,
   Check,
   X,
+  Trash2,
 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import MetricCard from '../components/MetricCard';
@@ -791,6 +792,21 @@ export default function PlansView({ user, csrfToken, onNotify }) {
                   >
                     <Archive className="w-3.5 h-3.5" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        plan: row,
+                        title: 'Delete Plan',
+                        message: `Permanently delete "${row.name}"? This cannot be undone. All plan data will be removed.`,
+                        danger: true, // flag for permanent delete
+                      })
+                    }
+                    title="Permanently delete plan"
+                    className="btn btn-sm btn-ghost text-danger px-2"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               ) : null,
           },
@@ -821,16 +837,17 @@ export default function PlansView({ user, csrfToken, onNotify }) {
         onClose={() => setConfirmState(null)}
         onConfirm={async () => {
           if (!confirmState?.plan) return;
+          const isDelete = confirmState?.danger === true;
           const ok = await postAction(
-            `/api/plans/${encodeURIComponent(confirmState.plan.id)}/delete?archive=true`,
+            `/api/plans/${encodeURIComponent(confirmState.plan.id)}/delete?archive=${isDelete ? 'false' : 'true'}`,
             {},
-            `Archived "${confirmState.plan.name}"`
+            isDelete ? `Deleted "${confirmState.plan.name}"` : `Archived "${confirmState.plan.name}"`
           );
           if (ok) setConfirmState(null);
         }}
         title={confirmState?.title}
         message={confirmState?.message}
-        confirmLabel="Archive Plan"
+        confirmLabel={confirmState?.danger ? 'Delete Plan' : 'Archive Plan'}
         variant="danger"
         loading={saving}
       />
