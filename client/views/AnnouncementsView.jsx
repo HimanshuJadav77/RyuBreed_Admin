@@ -113,6 +113,8 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
       if (!annId) return;
       let latestQueue = null;
       let latestAnn = null;
+      let prevSignature = '';
+      let stalledSteps = 0;
       setQueueProgress({ announcementId: annId, delivered: 0, totalDevices: 0, remaining: null });
       try {
         for (let step = 0; step < 500; step++) {
@@ -143,10 +145,31 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
               remainingInstitutes: latestQueue.remainingInstitutes ?? 0,
               remainingTokens: latestQueue.remainingTokens ?? 0,
             });
+            const sig = [
+              latestQueue.delivered ?? 0,
+              latestQueue.failed ?? 0,
+              latestQueue.resolvedInstitutes ?? 0,
+              latestQueue.remainingInstitutes ?? 0,
+              latestQueue.remainingTokens ?? 0,
+              latestQueue.retryTokens ?? 0,
+            ].join(':');
+            if (sig === prevSignature) {
+              stalledSteps += 1;
+              if (stalledSteps >= 2) {
+                onNotify?.(
+                  'Push queue paused because batch processing made no progress. Remaining deliveries will retry via background cron.',
+                  'warning'
+                );
+                break;
+              }
+            } else {
+              stalledSteps = 0;
+              prevSignature = sig;
+            }
           }
           if (!latestQueue || latestQueue.done) break;
         }
-        if (latestAnn) {
+        if (latestAnn && stalledSteps < 2) {
           if (latestAnn.pushStatus === 'failed' || latestAnn.pushStatus === 'skipped') {
             onNotify?.(
               `Push ${latestAnn.pushStatus}: ${latestAnn.lastPushError || 'No FCM tokens'}`,
