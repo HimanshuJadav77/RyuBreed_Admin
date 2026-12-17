@@ -16,7 +16,35 @@ export async function saveAnnouncement(req, res) {
     return res.json({
       success: true,
       announcement: resp?.announcement,
+      queue: resp?.queue,
       message: resp?.message || 'Announcement saved.',
+    });
+  } catch (e) {
+    return res.status(400).json({ success: false, error: e.message });
+  }
+}
+
+export async function processAnnouncementQueue(req, res) {
+  try {
+    const id = String(req.params.id || '').trim();
+    const resp = await workerClient.processAnnouncementQueue(id);
+    return res.json({
+      success: true,
+      announcement: resp?.announcement,
+      queue: resp?.queue,
+    });
+  } catch (e) {
+    return res.status(400).json({ success: false, error: e.message });
+  }
+}
+
+export async function getAnnouncementQueueStatus(req, res) {
+  try {
+    const id = String(req.params.id || '').trim();
+    const resp = await workerClient.getAnnouncementQueueStatus(id);
+    return res.json({
+      success: true,
+      queue: resp?.queue,
     });
   } catch (e) {
     return res.status(400).json({ success: false, error: e.message });
@@ -32,6 +60,8 @@ export async function previewAnnouncement(req, res) {
       deliveryChannel: resp?.deliveryChannel,
       expiringWithinDays: resp?.expiringWithinDays,
       estimatedCount: resp?.estimatedCount ?? 0,
+      instituteCount: resp?.instituteCount ?? resp?.estimatedCount ?? 0,
+      tokenCount: resp?.tokenCount ?? 0,
       matchedInstituteIds: resp?.matchedInstituteIds || [],
       matchedInstituteNames: resp?.matchedInstituteNames || [],
       totalEvaluated: resp?.totalEvaluated ?? 0,

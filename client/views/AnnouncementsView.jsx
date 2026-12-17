@@ -30,6 +30,7 @@ const EMPTY_FORM = {
   startsAt: '',
   endsAt: '',
   actionUrl: '',
+  resendPush: false,
 };
 
 export default function AnnouncementsView({ user, csrfToken, onNotify }) {
@@ -45,6 +46,7 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
   const [previewResult, setPreviewResult] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [queueProgress, setQueueProgress] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const canManage = hasPermission(user, 'announcements.manage');
@@ -86,6 +88,8 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
     title: form.title.trim(),
     message: form.message.trim(),
     body: form.message.trim(),
+    type: 'announcement',
+    priority: form.severity === 'critical' ? 'high' : 'normal',
     severity: form.severity,
     channel: form.channel,
     deliveryChannel: form.channel,
@@ -99,8 +103,70 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
     startsAt: form.sendMode === 'scheduled' && form.startsAt ? new Date(form.startsAt).toISOString() : undefined,
     endsAt: form.sendMode === 'scheduled' && form.endsAt ? new Date(form.endsAt).toISOString() : undefined,
     actionUrl: form.actionUrl.trim() || undefined,
+    resendPush: Boolean(form.resendPush),
     _csrf: csrfToken,
   });
+
+  const drainAnnouncementQueue = useCallback(
+    async (annId) => {
+      if (!annId) return;
+      let latestQueue = null;
+      let latestAnn = null;
+      setQueueProgress({ announcementId: annId, delivered: 0, totalDevices: 0, remaining: null });
+      try {
+        for (let step = 0; step < 500; step++) {
+          const res = await fetch(
+            `/api/announcements/${encodeURIComponent(annId)}/process-queue`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'x-csrf-token': csrfToken || '',
+              },
+              credentials: 'same-origin',
+              body: JSON.stringify({ _csrf: csrfToken }),
+            }
+          );
+          const data = await res.json();
+          if (!res.ok || data.success === false) {
+            throw new Error(data.error || 'Queue batch processing failed');
+          }
+          latestQueue = data.queue || null;
+          latestAnn = data.announcement || null;
+          if (latestQueue) {
+            setQueueProgress({
+              announcementId: annId,
+              delivered: latestQueue.delivered ?? 0,
+              totalDevices: latestQueue.totalDevices ?? 0,
+              remainingInstitutes: latestQueue.remainingInstitutes ?? 0,
+              remainingTokens: latestQueue.remainingTokens ?? 0,
+            });
+          }
+          if (!latestQueue || latestQueue.done) break;
+        }
+        if (latestAnn) {
+          if (latestAnn.pushStatus === 'failed' || latestAnn.pushStatus === 'skipped') {
+            onNotify?.(
+              `Push ${latestAnn.pushStatus}: ${latestAnn.lastPushError || 'No FCM tokens'}`,
+              'error'
+            );
+          } else {
+            onNotify?.(
+              `Push ${latestAnn.pushStatus} (${latestAnn.pushDelivered ?? 0}/${latestAnn.pushDeviceCount ?? 0} devices)`,
+              'success'
+            );
+          }
+        }
+        await fetchData();
+      } catch (err) {
+        onNotify?.(err.message || 'Unable to process push queue', 'error');
+      } finally {
+        setQueueProgress(null);
+      }
+    },
+    [csrfToken, fetchData, onNotify]
+  );
 
   const handlePreviewAudience = async () => {
     setPreviewLoading(true);
@@ -186,30 +252,45 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
         throw new Error(data.error || 'Failed to publish announcement');
       }
       const ann = data.announcement || {};
-      if (ann.pushStatus === 'failed' || ann.pushStatus === 'skipped') {
-        onNotify?.(
-          `Published, but push ${ann.pushStatus}: ${ann.lastPushError || 'No FCM tokens'}`,
-          'error'
-        );
-      } else if (ann.pushStatus === 'sent' || ann.pushStatus === 'partial') {
-        onNotify?.(
-          `Published & push ${ann.pushStatus} (${ann.pushDelivered ?? 0}/${ann.pushDeviceCount ?? 0} devices)`,
-          'success'
-        );
-      } else {
-        onNotify?.(
-          form.sendMode === 'scheduled'
-            ? 'Announcement scheduled successfully'
-            : 'Announcement published',
-          'success'
-        );
-      }
+      const queue = data.queue || null;
+      const isQueued =
+        ann.pushStatus === 'queued' ||
+        ann.pushStatus === 'sending' ||
+        (queue && !queue.done);
+
       setForm(EMPTY_FORM);
       setPreviewResult(null);
       setEditingId(null);
-      setForm(EMPTY_FORM);
       setComposing(false);
-      await fetchData();
+
+      if (isQueued && ann.id) {
+        onNotify?.(
+          `Announcement published & queued for ${ann.pushRecipients ?? queue?.totalRecipients ?? 0} institutes. Sending batches...`,
+          'info'
+        );
+        await fetchData();
+        await drainAnnouncementQueue(ann.id);
+      } else {
+        if (ann.pushStatus === 'failed' || ann.pushStatus === 'skipped') {
+          onNotify?.(
+            `Published, but push ${ann.pushStatus}: ${ann.lastPushError || 'No FCM tokens'}`,
+            'error'
+          );
+        } else if (ann.pushStatus === 'sent' || ann.pushStatus === 'partial') {
+          onNotify?.(
+            `Published & push ${ann.pushStatus} (${ann.pushDelivered ?? 0}/${ann.pushDeviceCount ?? 0} devices)`,
+            'success'
+          );
+        } else {
+          onNotify?.(
+            form.sendMode === 'scheduled'
+              ? 'Announcement scheduled successfully'
+              : 'Announcement published',
+            'success'
+          );
+        }
+        await fetchData();
+      }
     } catch (err) {
       onNotify?.(err.message || 'Unable to send announcement', 'error');
     } finally {
@@ -488,6 +569,18 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
                     </div>
                   </div>
                 )}
+
+                {editingId && (form.channel === 'fcm' || form.channel === 'both') && (
+                  <label className="flex items-center gap-2 pt-1 text-xs text-ink-secondary cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.resendPush)}
+                      onChange={(e) => setForm((f) => ({ ...f, resendPush: e.target.checked }))}
+                      className="rounded accent-brand"
+                    />
+                    <span>Re-send FCM push notifications on save</span>
+                  </label>
+                )}
               </div>
             </section>
           </form>
@@ -503,7 +596,12 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
                   <div className="p-3 rounded-lg bg-elevated border border-line">
                     <p className="text-[11px] text-ink-muted">Institutes</p>
                     <p className="text-xl font-display font-semibold tabular-nums text-ink">
-                      {formatNumber(previewResult.instituteCount ?? previewResult.matchedInstitutes ?? 0)}
+                      {formatNumber(
+                        previewResult.instituteCount ??
+                          previewResult.estimatedCount ??
+                          previewResult.matchedInstitutes ??
+                          0
+                      )}
                     </p>
                   </div>
                   <div className="p-3 rounded-lg bg-elevated border border-line">
@@ -617,6 +715,19 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
         }
       />
 
+      {queueProgress && (
+        <div className="panel px-4 py-3 flex items-center justify-between gap-4 border-brand/40">
+          <div className="text-xs text-ink">
+            <span className="font-semibold text-brand">Processing Push Queue:</span>{' '}
+            {formatNumber(queueProgress.delivered)} / {formatNumber(queueProgress.totalDevices)} devices sent
+            {queueProgress.remainingInstitutes > 0
+              ? ` · ${formatNumber(queueProgress.remainingInstitutes)} institutes queued`
+              : ''}
+          </div>
+          <RefreshCw className="w-4 h-4 text-brand animate-spin shrink-0" />
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <MetricCard
           label="Total Broadcasts"
@@ -660,9 +771,6 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
                 <span className="text-ink-muted">
                   {' '}
                   · {String(row.deliveryChannel || row.channel || 'in_app').replace(/_/g, ' ')}
-                  {row.pushStatus && row.pushStatus !== 'not_requested'
-                    ? ` · Push: ${row.pushStatus}${row.pushDelivered ? ` (${row.pushDelivered})` : ''}`
-                    : ''}
                 </span>
                 {row.lastPushError ? (
                   <p className="text-[11px] text-danger mt-0.5 truncate max-w-xs" title={row.lastPushError}>
@@ -676,13 +784,24 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
             key: 'pushStats',
             label: 'Push Delivery',
             render: (row) => {
-              const s = row.pushDelivery || row.pushStats;
-              if (!s) return <span className="text-xs text-ink-muted">—</span>;
+              const st = row.pushStatus;
+              if (!st || st === 'not_requested') {
+                return <span className="text-xs text-ink-muted">—</span>;
+              }
+              const delivered = row.pushDelivered ?? 0;
+              const total = row.pushDeviceCount ?? 0;
+              const failed = row.pushFailed ?? 0;
               return (
-                <span className="font-mono text-xs tabular-nums text-ink-secondary">
-                  {formatNumber(s.sent ?? s.successCount ?? 0)} sent
-                  {s.failed || s.failureCount ? ` · ${s.failed ?? s.failureCount} failed` : ''}
-                </span>
+                <div className="text-xs text-ink-secondary font-mono tabular-nums">
+                  <span className="capitalize">{st}</span>
+                  {total > 0 || delivered > 0 ? (
+                    <span className="text-ink-muted">
+                      {' '}
+                      · {formatNumber(delivered)}/{formatNumber(total)}
+                      {failed > 0 ? ` (${formatNumber(failed)} failed)` : ''}
+                    </span>
+                  ) : null}
+                </div>
               );
             },
           },
@@ -709,6 +828,20 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
             render: (row) =>
               canManage ? (
                 <div className="inline-flex items-center gap-1">
+                  {(row.pushStatus === 'queued' ||
+                    row.pushStatus === 'sending' ||
+                    row.pushStatus === 'pending') && (
+                    <button
+                      type="button"
+                      disabled={Boolean(queueProgress)}
+                      onClick={() => drainAnnouncementQueue(row.id)}
+                      aria-label="Process push queue"
+                      title="Process queued push notifications now"
+                      className="btn btn-sm btn-ghost text-brand px-2"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -717,15 +850,24 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
                         ...EMPTY_FORM,
                         title: row.title || '',
                         message: row.message || '',
-                        priority: row.type || row.priority || 'info',
+                        severity:
+                          row.priority === 'high'
+                            ? 'critical'
+                            : row.type === 'subscription_reminder'
+                            ? 'warning'
+                            : 'info',
                         channel: row.deliveryChannel || row.channel || 'both',
                         audienceType: row.audienceType || row.targetType || 'all',
-                        targetPlanId: row.targetPlanId || '',
+                        targetPlanId:
+                          (Array.isArray(row.targetPlanIds) && row.targetPlanIds[0]) ||
+                          row.targetPlanId ||
+                          '',
                         targetInstituteIds: Array.isArray(row.targetInstituteIds) ? row.targetInstituteIds : [],
-                        sendMode: row.sendMode || 'immediate',
+                        sendMode: row.status === 'scheduled' ? 'scheduled' : 'immediate',
                         startsAt: row.startsAt ? String(row.startsAt).slice(0, 16) : '',
                         endsAt: row.endsAt ? String(row.endsAt).slice(0, 16) : '',
                         actionUrl: row.actionUrl || '',
+                        resendPush: false,
                       });
                       setComposing(true);
                     }}

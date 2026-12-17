@@ -68,6 +68,8 @@ export const AdminController = {
   // Announcements
   listAnnouncements: announcementsDomain.listAnnouncements,
   saveAnnouncement: announcementsDomain.saveAnnouncement,
+  processAnnouncementQueue: announcementsDomain.processAnnouncementQueue,
+  getAnnouncementQueueStatus: announcementsDomain.getAnnouncementQueueStatus,
   previewAnnouncement: announcementsDomain.previewAnnouncement,
   deleteAnnouncement: announcementsDomain.deleteAnnouncement,
 

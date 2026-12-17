@@ -85,6 +85,8 @@ router.post('/app-config', requirePermission(PERMISSIONS.MANAGE_APP_CONFIG), Adm
 router.get('/announcements', serveReactOrApi(AdminController.listAnnouncements, PERMISSIONS.VIEW_DASHBOARD));
 router.post('/announcements', requirePermission(PERMISSIONS.MANAGE_ANNOUNCEMENTS), AdminController.saveAnnouncement);
 router.post('/announcements/preview', requirePermission(PERMISSIONS.MANAGE_ANNOUNCEMENTS), AdminController.previewAnnouncement);
+router.post('/announcements/:id/process-queue', requirePermission(PERMISSIONS.MANAGE_ANNOUNCEMENTS), AdminController.processAnnouncementQueue);
+router.get('/announcements/:id/queue-status', requirePermission(PERMISSIONS.VIEW_DASHBOARD), AdminController.getAnnouncementQueueStatus);
 router.delete('/announcements/:id', requirePermission(PERMISSIONS.MANAGE_ANNOUNCEMENTS), AdminController.deleteAnnouncement);
 
 // Data Import / Export (Phase 8)

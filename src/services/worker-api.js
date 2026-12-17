@@ -269,6 +269,16 @@ export class WorkerApiClient {
     return this.callWorker('/admin/announcements/preview', 'POST', payload, token);
   }
 
+  async processAnnouncementQueue(id, token) {
+    return this.callWorker(`/admin/announcements/${encodeURIComponent(id)}/process-queue`, 'POST', {}, token, {
+      timeoutMs: 25000,
+    });
+  }
+
+  async getAnnouncementQueueStatus(id, token) {
+    return this.callWorker(`/admin/announcements/${encodeURIComponent(id)}/queue-status`, 'GET', null, token);
+  }
+
   async deleteAnnouncement(id, token) {
     return this.callWorker(`/admin/announcements/${encodeURIComponent(id)}`, 'DELETE', null, token);
   }

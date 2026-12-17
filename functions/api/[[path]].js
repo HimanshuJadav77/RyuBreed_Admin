@@ -469,6 +469,32 @@ export async function onRequest(context) {
       const resp = await callWorker(env, '/admin/announcements/preview', 'POST', body, uid);
       return jsonResponse({ success: true, ...resp });
     }
+    const annProcessQueue = path.match(/^\/api\/announcements\/([^/]+)\/process-queue$/);
+    if (annProcessQueue && method === 'POST') {
+      const denied = checkPerm(session, PERMISSIONS.MANAGE_ANNOUNCEMENTS);
+      if (denied) return denied;
+      const resp = await callWorker(
+        env,
+        `/admin/announcements/${encodeURIComponent(annProcessQueue[1])}/process-queue`,
+        'POST',
+        body,
+        uid
+      );
+      return jsonResponse({ success: true, ...resp });
+    }
+    const annQueueStatus = path.match(/^\/api\/announcements\/([^/]+)\/queue-status$/);
+    if (annQueueStatus && method === 'GET') {
+      const denied = checkPerm(session, PERMISSIONS.VIEW_DASHBOARD);
+      if (denied) return denied;
+      const resp = await callWorker(
+        env,
+        `/admin/announcements/${encodeURIComponent(annQueueStatus[1])}/queue-status`,
+        'GET',
+        null,
+        uid
+      );
+      return jsonResponse({ success: true, ...resp });
+    }
     const annDel = path.match(/^\/api\/announcements\/([^/]+)$/);
     if (annDel && method === 'DELETE') {
       const denied = checkPerm(session, PERMISSIONS.MANAGE_ANNOUNCEMENTS);
