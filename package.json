@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/app.js",
     "dev": "node --watch src/app.js",
-    "build": "vite build",
+    "build": "vite build && node -e \"const fs=require('fs');fs.mkdirSync('public/dist/public/images',{recursive:true});fs.copyFileSync('public/images/app_icon.png','public/dist/public/images/app_icon.png');\"",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
