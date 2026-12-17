@@ -109,69 +109,11 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
       }
       onNotify?.(`Updated feature "${form.name}"`, 'success');
       setSelectedFeature(null);
-      if (Array.isArray(data.features) && data.features.length > 0) {
-        setFeatures(data.features);
-      } else {
-        await fetchFeatures();
-      }
+      await fetchFeatures();
     } catch (err) {
       onNotify?.(err.message || 'Unable to save feature', 'error');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleQuickToggle = async (feat) => {
-    if (!canManage || actionLoading) return;
-    const key = feat.feature_id || feat.key || feat.id || '';
-    const currentlyEnabled = feat.enabled !== false && feat.globallyEnabled !== false;
-    const nextEnabled = !currentlyEnabled;
-    const previousFeatures = features;
-
-    setFeatures((prev) =>
-      prev.map((item) =>
-        (item.feature_id || item.key || item.id) === key
-          ? { ...item, enabled: nextEnabled, globallyEnabled: nextEnabled }
-          : item
-      )
-    );
-    setActionLoading(true);
-    try {
-      const res = await fetch('/api/features/update', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'x-csrf-token': csrfToken || '',
-        },
-        credentials: 'same-origin',
-        body: JSON.stringify({
-          key,
-          featureKey: key,
-          name: feat.feature_name || feat.name || key,
-          enabled: nextEnabled,
-          globallyEnabled: nextEnabled,
-          minAppVersion: feat.minimum_app_version || feat.minAppVersion || null,
-          category: feat.category || 'core',
-          _csrf: csrfToken,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.success === false) {
-        throw new Error(data.error || 'Failed to toggle feature');
-      }
-      if (Array.isArray(data.features) && data.features.length > 0) {
-        setFeatures(data.features);
-      }
-      onNotify?.(
-        `${feat.feature_name || feat.name || key} ${nextEnabled ? 'enabled' : 'disabled'} globally`,
-        'success'
-      );
-    } catch (err) {
-      setFeatures(previousFeatures);
-      onNotify?.(err.message || 'Unable to toggle feature', 'error');
-    } finally {
-      setActionLoading(false);
     }
   };
 
@@ -466,31 +408,9 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
             key: 'actions',
             label: '',
             align: 'right',
-            render: (row) => {
-              const isEnabled = row.enabled !== false && row.globallyEnabled !== false;
-              const rowKey = row.feature_id || row.key || row.id;
-              return canManage ? (
-                <div className="inline-flex items-center gap-2">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={isEnabled}
-                    aria-label={`${isEnabled ? 'Disable' : 'Enable'} ${row.feature_name || row.name || rowKey}`}
-                    disabled={actionLoading}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleQuickToggle(row);
-                    }}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50 ${
-                      isEnabled ? 'bg-ok' : 'bg-danger/70'
-                    }`}
-                  >
-                    <span
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                        isEnabled ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
+            render: (row) =>
+              canManage ? (
+                <div className="inline-flex items-center gap-1">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -505,7 +425,7 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setDeleteConfirm(rowKey);
+                      setDeleteConfirm(row.feature_id || row.key || row.id);
                     }}
                     className="btn btn-sm btn-ghost text-danger"
                   >
@@ -523,8 +443,7 @@ export default function FeaturesView({ user, csrfToken, onNotify }) {
                 >
                   Configure
                 </button>
-              );
-            },
+              ),
           },
         ]}
         data={filtered}
