@@ -10,6 +10,7 @@ import {
   Smartphone,
   Calendar,
   Megaphone,
+  AlertTriangle,
 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import MetricCard from '../components/MetricCard';
@@ -716,15 +717,48 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
       />
 
       {queueProgress && (
-        <div className="panel px-4 py-3 flex items-center justify-between gap-4 border-brand/40">
-          <div className="text-xs text-ink">
+        <div className="panel px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-brand/40">
+          <div className="text-xs text-ink flex items-center gap-2">
             <span className="font-semibold text-brand">Processing Push Queue:</span>{' '}
             {formatNumber(queueProgress.delivered)} / {formatNumber(queueProgress.totalDevices)} devices sent
             {queueProgress.remainingInstitutes > 0
               ? ` · ${formatNumber(queueProgress.remainingInstitutes)} institutes queued`
               : ''}
+            {queueProgress.remainingTokens > 0
+              ? ` · ${formatNumber(queueProgress.remainingTokens)} tokens pending`
+              : ''}
+            {queueProgress.retryTokens > 0
+              ? ` · ${formatNumber(queueProgress.retryTokens)} retrying`
+              : ''}
           </div>
-          <RefreshCw className="w-4 h-4 text-brand animate-spin shrink-0" />
+          <div className="flex items-center gap-3">
+            {queueProgress.lastError && (
+              <button
+                type="button"
+                onClick={() => navigator.clipboard.writeText(queueProgress.lastError)}
+                className="btn btn-xs btn-ghost text-danger hover:text-danger-hover"
+                title="Copy error to clipboard"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Error
+              </button>
+            )}
+            <RefreshCw className="w-4 h-4 text-brand animate-spin shrink-0" />
+          </div>
+          {queueProgress.lastError && (
+            <div className="w-full sm:hidden">
+              <div className="panel p-3 text-[11px] text-danger bg-danger/5 border-danger/20 rounded font-mono break-all select-all" role="alert">
+                {queueProgress.lastError}
+              </div>
+            </div>
+          )}
+          {queueProgress.lastError && !queueProgress.lastError.includes('queued') && (
+            <div className="hidden sm:block w-72">
+              <div className="panel p-3 text-[11px] text-danger bg-danger/5 border-danger/20 rounded font-mono break-all select-all" role="alert">
+                {queueProgress.lastError}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -791,9 +825,10 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
               const delivered = row.pushDelivered ?? 0;
               const total = row.pushDeviceCount ?? 0;
               const failed = row.pushFailed ?? 0;
+              const isError = st === 'failed' || (st === 'partial' && failed > 0);
               return (
                 <div className="text-xs text-ink-secondary font-mono tabular-nums">
-                  <span className="capitalize">{st}</span>
+                  <span className={`capitalize ${isError ? 'text-danger' : ''}`}>{st}</span>
                   {total > 0 || delivered > 0 ? (
                     <span className="text-ink-muted">
                       {' '}
@@ -801,6 +836,22 @@ export default function AnnouncementsView({ user, csrfToken, onNotify }) {
                       {failed > 0 ? ` (${formatNumber(failed)} failed)` : ''}
                     </span>
                   ) : null}
+                  {isError && row.lastPushError && (
+                    <div className="mt-1">
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard.writeText(row.lastPushError)}
+                        className="btn btn-xs btn-ghost text-danger hover:text-danger-hover underline"
+                        title="Copy error to clipboard"
+                      >
+                        <AlertTriangle className="w-3 h-3 inline" />
+                        View Error
+                      </button>
+                      <div className="panel p-2 mt-1 text-[10px] text-danger bg-danger/5 border-danger/20 rounded font-mono break-all select-all" role="alert">
+                        {row.lastPushError}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             },
