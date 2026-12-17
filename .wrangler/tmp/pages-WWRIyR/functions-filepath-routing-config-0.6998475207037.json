@@ -1,0 +1,37 @@
+{
+  "routes": [
+    {
+      "routePath": "/api/:path*",
+      "mountPath": "/api",
+      "method": "",
+      "module": [
+        "api/[[path]].js:onRequest"
+      ]
+    },
+    {
+      "routePath": "/auth/:path*",
+      "mountPath": "/auth",
+      "method": "",
+      "module": [
+        "auth/[[path]].js:onRequest"
+      ]
+    },
+    {
+      "routePath": "/public/:path*",
+      "mountPath": "/public",
+      "method": "",
+      "module": [
+        "public/[[path]].js:onRequest"
+      ]
+    },
+    {
+      "routePath": "/health",
+      "mountPath": "/",
+      "method": "",
+      "module": [
+        "health.js:onRequest"
+      ]
+    }
+  ],
+  "baseURL": "/"
+}

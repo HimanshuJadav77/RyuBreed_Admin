@@ -272,7 +272,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
     });
   }, [institutes, statusFilter, planFilter]);
 
-  const postAction = async (url, body, successMessage) => {
+  const postAction = async (url, body, successMessage, { skipRefresh = false } = {}) => {
     setActionLoading(true);
     try {
       const res = await fetch(url, {
@@ -290,7 +290,9 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
         throw new Error(data.error || 'Operation failed');
       }
       onNotify?.(successMessage || data.message || 'Action completed', 'success');
-      await fetchInstitutes();
+      if (!skipRefresh) {
+        await fetchInstitutes();
+      }
       return data;
     } catch (err) {
       onNotify?.(err.message || 'Request failed', 'error');
@@ -410,19 +412,39 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
 
   const applyRestrictionsMap = async (nextMap, successMessage) => {
     if (!selectedInstitute) return null;
+    const targetId = selectedInstitute.id;
+    const previousRestrictions = selectedInstitute.restrictedFeatures;
+
+    // Optimistic update for instant switch feedback without full-page reload
+    setInstitutes((prev) =>
+      prev.map((inst) =>
+        inst.id === targetId ? { ...inst, restrictedFeatures: nextMap } : inst
+      )
+    );
+
     const data = await postAction(
       '/api/institutes/restrictions',
       {
-        instituteId: selectedInstitute.id,
+        instituteId: targetId,
         restrictedFeatures: nextMap,
       },
-      successMessage
+      successMessage,
+      { skipRefresh: true }
     );
     if (data && data.restrictedFeatures) {
       setInstitutes((prev) =>
         prev.map((inst) =>
-          inst.id === selectedInstitute.id
+          inst.id === targetId
             ? { ...inst, restrictedFeatures: data.restrictedFeatures }
+            : inst
+        )
+      );
+    } else if (!data) {
+      // Rollback optimistic update on failure
+      setInstitutes((prev) =>
+        prev.map((inst) =>
+          inst.id === targetId
+            ? { ...inst, restrictedFeatures: previousRestrictions }
             : inst
         )
       );
