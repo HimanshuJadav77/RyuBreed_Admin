@@ -192,12 +192,14 @@ export async function updateInstituteRestrictions(req, res) {
       return res.status(400).json({ success: false, error: 'instituteId is required.' });
     }
     let restrictedFeatures = body.restrictedFeatures;
+    let shouldMerge = body.merge === true;
     if (
       (!restrictedFeatures || typeof restrictedFeatures !== 'object' || Array.isArray(restrictedFeatures)) &&
       body.featureKey
     ) {
       const key = String(body.featureKey).trim();
       const allowed = body.allowed !== false;
+      shouldMerge = true;
       restrictedFeatures = {
         [key]: {
           restricted: !allowed,
@@ -207,7 +209,9 @@ export async function updateInstituteRestrictions(req, res) {
     }
     const resp = await workerClient.updateInstituteRestrictions(
       instituteId,
-      restrictedFeatures || {}
+      restrictedFeatures || {},
+      null,
+      shouldMerge
     );
     return res.json({
       success: true,

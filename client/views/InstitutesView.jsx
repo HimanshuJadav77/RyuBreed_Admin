@@ -111,6 +111,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
   });
 
   const canManage = hasPermission(user, 'institutes.manage');
+  const canManageRestrictions = hasPermission(user, 'institutes.restrictions');
   const canDelete = hasPermission(user, 'institutes.delete');
   const canManageSubs = hasPermission(user, 'subscriptions.manage');
   const canExport = hasPermission(user, 'data_transfer.view');
@@ -377,22 +378,72 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
     if (ok) setTrialModalOpen(false);
   };
 
+  const buildMergedRestrictionsPayload = (updates) => {
+    const existing =
+      selectedInstitute?.restrictedFeatures ||
+      selectedInstitute?.featureRestrictions ||
+      selectedInstitute?.restrictions ||
+      {};
+    const nextMap = {};
+    for (const [k, entry] of Object.entries(existing)) {
+      const isBlocked =
+        entry === false || entry?.allowed === false || entry?.restricted === true;
+      if (isBlocked) {
+        nextMap[k] = {
+          restricted: true,
+          reason: (typeof entry === 'object' && entry?.reason) || 'Restricted by administrator',
+        };
+      }
+    }
+    for (const [k, val] of Object.entries(updates)) {
+      if (val && val.restricted === true) {
+        nextMap[k] = {
+          restricted: true,
+          reason: val.reason || 'Restricted by administrator',
+        };
+      } else {
+        delete nextMap[k];
+      }
+    }
+    return nextMap;
+  };
+
+  const applyRestrictionsMap = async (nextMap, successMessage) => {
+    if (!selectedInstitute) return null;
+    const data = await postAction(
+      '/api/institutes/restrictions',
+      {
+        instituteId: selectedInstitute.id,
+        restrictedFeatures: nextMap,
+      },
+      successMessage
+    );
+    if (data && data.restrictedFeatures) {
+      setInstitutes((prev) =>
+        prev.map((inst) =>
+          inst.id === selectedInstitute.id
+            ? { ...inst, restrictedFeatures: data.restrictedFeatures }
+            : inst
+        )
+      );
+    }
+    return data;
+  };
+
   const handleSaveRestriction = async (event) => {
     event.preventDefault();
     if (!selectedInstitute || !restrictionForm.featureKey) {
       onNotify?.('Select a feature key first.', 'warning');
       return;
     }
-    const ok = await postAction(
-      '/api/institutes/restrictions',
-      {
-        instituteId: selectedInstitute.id,
-        featureKey: restrictionForm.featureKey,
-        allowed: restrictionForm.allowed,
+    const key = restrictionForm.featureKey.trim();
+    const nextMap = buildMergedRestrictionsPayload({
+      [key]: {
+        restricted: !restrictionForm.allowed,
         reason: restrictionForm.reason || 'Admin override',
       },
-      'Feature access rule updated'
-    );
+    });
+    const ok = await applyRestrictionsMap(nextMap, 'Feature access rule updated');
     if (ok) {
       setRestrictionForm({ featureKey: '', allowed: false, reason: '' });
     }
@@ -400,15 +451,31 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
 
   const handleToggleQuickRestriction = async (featureKey, currentAllowed) => {
     if (!selectedInstitute) return;
-    await postAction(
-      '/api/institutes/restrictions',
-      {
-        instituteId: selectedInstitute.id,
-        featureKey,
-        allowed: !currentAllowed,
-        reason: !currentAllowed ? 'Re-enabled by administrator' : 'Restricted by administrator',
+    const nextMap = buildMergedRestrictionsPayload({
+      [featureKey]: {
+        restricted: currentAllowed,
+        reason: currentAllowed ? 'Restricted by administrator' : 'Re-enabled by administrator',
       },
-      `${featureKey} ${!currentAllowed ? 'enabled' : 'restricted'}`
+    });
+    await applyRestrictionsMap(
+      nextMap,
+      `${featureKey} ${currentAllowed ? 'restricted' : 'enabled'}`
+    );
+  };
+
+  const handleBulkToggleRestrictions = async (items, allowAll) => {
+    if (!selectedInstitute || !Array.isArray(items) || items.length === 0) return;
+    const updates = {};
+    for (const item of items) {
+      if (!item?.key) continue;
+      updates[item.key] = {
+        restricted: !allowAll,
+        reason: allowAll ? 'Re-enabled by administrator' : 'Restricted by administrator',
+      };
+    }
+    await applyRestrictionsMap(
+      buildMergedRestrictionsPayload(updates),
+      allowAll ? 'All selected items allowed' : 'All selected items restricted'
     );
   };
 
@@ -1314,7 +1381,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                   status={item.allowed ? 'enabled' : 'restricted'}
                   label={item.allowed ? 'Allowed' : 'Restricted'}
                 />
-                {canManage && (
+                {canManageRestrictions && (
                   <button
                     type="button"
                     role="switch"
@@ -1341,7 +1408,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 space-y-5">
               <div className="panel overflow-hidden">
-                <div className="panel-header">
+                <div className="panel-header flex-wrap gap-2">
                   <div>
                     <h2 className="text-sm font-display font-semibold text-ink">
                       Flutter App Pages
@@ -1350,6 +1417,26 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                       Allow or restrict individual application screens for this institute
                     </p>
                   </div>
+                  {canManageRestrictions && appPages.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => handleBulkToggleRestrictions(appPages, true)}
+                        className="btn btn-xs btn-secondary"
+                      >
+                        Allow All
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => handleBulkToggleRestrictions(appPages, false)}
+                        className="btn btn-xs btn-danger"
+                      >
+                        Restrict All
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div className="divide-y divide-line">
                   {appPages.length === 0 ? (
@@ -1363,7 +1450,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
               </div>
 
               <div className="panel overflow-hidden">
-                <div className="panel-header">
+                <div className="panel-header flex-wrap gap-2">
                   <div>
                     <h2 className="text-sm font-display font-semibold text-ink">
                       Feature Overrides
@@ -1372,6 +1459,26 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                       Per-institute allow or deny overrides applied on top of plan entitlements
                     </p>
                   </div>
+                  {canManageRestrictions && featureFlags.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => handleBulkToggleRestrictions(featureFlags, true)}
+                        className="btn btn-xs btn-secondary"
+                      >
+                        Allow All
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => handleBulkToggleRestrictions(featureFlags, false)}
+                        className="btn btn-xs btn-danger"
+                      >
+                        Restrict All
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div className="divide-y divide-line">
                   {featureFlags.length === 0 ? (
@@ -1385,7 +1492,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
               </div>
             </div>
 
-            {canManage && (
+            {canManageRestrictions ? (
               <form onSubmit={handleSaveRestriction} className="lg:col-span-5 panel overflow-hidden h-fit">
                 <div className="panel-header">
                   <div className="flex items-center gap-2">
@@ -1442,6 +1549,10 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
                   </button>
                 </div>
               </form>
+            ) : (
+              <div className="lg:col-span-5 panel p-5 h-fit text-xs text-ink-secondary">
+                Super Admin permission (<code className="font-mono">manageInstituteRestrictions</code>) is required to modify per-institute feature restrictions.
+              </div>
             )}
           </div>
           );

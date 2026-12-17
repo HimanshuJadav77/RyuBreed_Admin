@@ -193,11 +193,11 @@ export class WorkerApiClient {
     return this.callWorker(`/admin/features/${encodeURIComponent(key)}`, 'DELETE', null, token);
   }
 
-  async updateInstituteRestrictions(instituteId, restrictedFeatures, token) {
+  async updateInstituteRestrictions(instituteId, restrictedFeatures, token, merge = false) {
     return this.callWorker(
       '/admin/institutes/restrictions',
       'POST',
-      { instituteId, restrictedFeatures },
+      merge ? { instituteId, restrictedFeatures, merge: true } : { instituteId, restrictedFeatures },
       token
     );
   }

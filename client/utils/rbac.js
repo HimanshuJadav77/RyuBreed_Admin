@@ -27,7 +27,8 @@ export const PERMISSIONS = {
 const PERMISSION_ALIASES = {
   'dashboard.view': [PERMISSIONS.VIEW_DASHBOARD],
   'institutes.view': [PERMISSIONS.VIEW_INSTITUTES],
-  'institutes.manage': [PERMISSIONS.MANAGE_INSTITUTES, PERMISSIONS.MANAGE_INSTITUTE_RESTRICTIONS],
+  'institutes.manage': [PERMISSIONS.MANAGE_INSTITUTES],
+  'institutes.restrictions': [PERMISSIONS.MANAGE_INSTITUTE_RESTRICTIONS],
   'institutes.delete': [PERMISSIONS.DELETE_INSTITUTES],
   'subscriptions.view': [PERMISSIONS.VIEW_SUBSCRIPTIONS],
   'subscriptions.manage': [
