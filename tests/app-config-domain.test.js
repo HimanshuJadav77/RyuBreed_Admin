@@ -21,7 +21,9 @@ test('AppConfig Domain: normalizeAppConfigPatchForWorker maps UI aliases to Work
   assert.deepEqual(patch, {
     latestRecommendedAppVersion: '2.9.8',
     minimumSupportedAppVersion: '2.1.0',
+    forceUpdate: true,
     defaultDailyBackupLimit: 25,
+    backupRetentionDays: 90,
     maintenanceMode: false,
     maintenanceMessage: 'Scheduled window',
     supportEmail: 'help@ryubreed.com',

@@ -6,12 +6,16 @@ function normalizeConfigForUi(raw = {}) {
     ...c,
     latestAppVersion: c.latestAppVersion || c.latestRecommendedAppVersion || c.latestVersion || '',
     minSupportedVersion: c.minSupportedVersion || c.minimumSupportedAppVersion || c.minVersion || '',
+    forceUpdate: Boolean(c.forceUpdate),
+    updateUrl: c.updateUrl || c.helpUrl || c.playStoreUrl || '',
     maxBackupsPerInstitute: Number(
       c.maxBackupsPerInstitute ?? c.defaultDailyBackupLimit ?? c.backupLimit ?? 10
     ),
+    backupRetentionDays: Number(c.backupRetentionDays ?? 90),
     supportEmail: c.supportEmail || c.support?.email || '',
     supportPhone: c.supportPhone || c.support?.phone || '',
-    helpUrl: c.helpUrl || '',
+    supportWhatsapp: c.supportWhatsapp || c.support?.whatsapp || '',
+    helpUrl: c.helpUrl || c.updateUrl || '',
     maintenanceMode: Boolean(c.maintenanceMode ?? c.maintenance?.enabled),
     maintenanceMessage: c.maintenanceMessage || c.maintenance?.message || '',
   };
@@ -31,6 +35,9 @@ export function normalizeAppConfigPatchForWorker(raw = {}) {
     patch.latestRecommendedAppVersion = String(latestVer).trim();
   }
 
+  if (src.forceUpdate !== undefined) {
+    patch.forceUpdate = Boolean(src.forceUpdate);
+  }
   if (src.maintenanceMode !== undefined) {
     patch.maintenanceMode = Boolean(src.maintenanceMode);
   }
@@ -43,14 +50,22 @@ export function normalizeAppConfigPatchForWorker(raw = {}) {
   if (src.supportPhone !== undefined) {
     patch.supportPhone = String(src.supportPhone);
   }
-  if (src.helpUrl !== undefined) {
-    patch.helpUrl = String(src.helpUrl);
+  if (src.supportWhatsapp !== undefined) {
+    patch.supportWhatsapp = String(src.supportWhatsapp);
+  }
+  const helpOrUpdateUrl = src.helpUrl ?? src.updateUrl ?? src.playStoreUrl;
+  if (helpOrUpdateUrl !== undefined) {
+    patch.helpUrl = String(helpOrUpdateUrl);
   }
 
   const backupLimit =
     src.defaultDailyBackupLimit ?? src.maxBackupsPerInstitute ?? src.backupLimit;
   if (backupLimit !== undefined && backupLimit !== '') {
     patch.defaultDailyBackupLimit = Number(backupLimit);
+  }
+
+  if (src.backupRetentionDays !== undefined && src.backupRetentionDays !== '') {
+    patch.backupRetentionDays = Number(src.backupRetentionDays);
   }
 
   if (Array.isArray(src.essentialMaintenanceRoutes)) {

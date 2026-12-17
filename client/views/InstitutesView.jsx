@@ -58,6 +58,7 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
   const [instRoster, setInstRoster] = useState({ batches: [], students: [], loading: false });
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [planFilter, setPlanFilter] = useState('all');
 
   const [selectedId, setSelectedId] = useState(null);
   const [detailTab, setDetailTab] = useState('overview');
@@ -248,14 +249,27 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
   };
 
   const filteredInstitutes = useMemo(() => {
-    if (statusFilter === 'all') return institutes;
     return institutes.filter((inst) => {
-      const st = String(inst.status || '').toLowerCase();
-      const subSt = String(inst.subscriptionStatus || inst.planStatus || '').toLowerCase();
-      if (statusFilter === 'trial') return st === 'trial' || subSt === 'trial';
-      return st === statusFilter;
+      if (statusFilter !== 'all') {
+        const st = String(inst.status || '').toLowerCase();
+        const subSt = String(inst.subscriptionStatus || inst.planStatus || '').toLowerCase();
+        if (statusFilter === 'trial') {
+          if (st !== 'trial' && subSt !== 'trial') return false;
+        } else if (st !== statusFilter) {
+          return false;
+        }
+      }
+      if (planFilter !== 'all') {
+        const tier = String(inst.planTier || inst.planId || inst.currentPlanId || '').trim().toLowerCase();
+        if (planFilter === 'unassigned') {
+          if (tier) return false;
+        } else if (tier !== planFilter) {
+          return false;
+        }
+      }
+      return true;
     });
-  }, [institutes, statusFilter]);
+  }, [institutes, statusFilter, planFilter]);
 
   const postAction = async (url, body, successMessage) => {
     setActionLoading(true);
@@ -1254,87 +1268,120 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
         )}
 
         {/* Tab 4: Feature Access */}
-        {detailTab === 'access' && (
+        {detailTab === 'access' && (() => {
+          const allItems = features.length > 0
+            ? features.map((f) => {
+                const key = f.feature_id || f.key || f.id || '';
+                const entry = restrictionsMap[key];
+                const isBlocked =
+                  entry === false || entry?.allowed === false || entry?.restricted === true;
+                return {
+                  key,
+                  routeKey: f.route_key || '',
+                  featureType: f.feature_type || (f.route_key ? 'screen' : 'feature'),
+                  name: f.feature_name || f.name || key,
+                  allowed: !isBlocked,
+                  reason: entry?.reason || '',
+                };
+              })
+            : restrictionEntries.map(([key, entry]) => ({
+                key,
+                routeKey: '',
+                featureType: 'feature',
+                name: key,
+                allowed: !(entry === false || entry?.allowed === false || entry?.restricted === true),
+                reason: entry?.reason || '',
+              }));
+
+          const appPages = allItems.filter((item) => item.featureType === 'screen' || Boolean(item.routeKey));
+          const featureFlags = allItems.filter((item) => item.featureType !== 'screen' && !item.routeKey);
+
+          const renderToggleRow = (item) => (
+            <div
+              key={item.key}
+              className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-hover/50"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-ink truncate">{item.name}</p>
+                <p className="text-xs font-mono text-ink-muted truncate">
+                  {item.key}
+                  {item.routeKey ? ` · ${item.routeKey}` : ''}
+                  {item.reason ? ` · ${item.reason}` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <StatusBadge
+                  status={item.allowed ? 'enabled' : 'restricted'}
+                  label={item.allowed ? 'Allowed' : 'Restricted'}
+                />
+                {canManage && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={item.allowed}
+                    aria-label={`${item.allowed ? 'Restrict' : 'Allow'} ${item.name}`}
+                    disabled={actionLoading}
+                    onClick={() => handleToggleQuickRestriction(item.key, item.allowed)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50 ${
+                      item.allowed ? 'bg-ok' : 'bg-danger/70'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                        item.allowed ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+
+          return (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 panel overflow-hidden">
-              <div className="panel-header">
-                <div>
-                  <h2 className="text-sm font-display font-semibold text-ink">
-                    Active Feature Overrides
-                  </h2>
-                  <p className="text-xs text-ink-secondary mt-0.5">
-                    Per-institute allow or deny overrides applied on top of plan entitlements
-                  </p>
+            <div className="lg:col-span-7 space-y-5">
+              <div className="panel overflow-hidden">
+                <div className="panel-header">
+                  <div>
+                    <h2 className="text-sm font-display font-semibold text-ink">
+                      Flutter App Pages
+                    </h2>
+                    <p className="text-xs text-ink-secondary mt-0.5">
+                      Allow or restrict individual application screens for this institute
+                    </p>
+                  </div>
+                </div>
+                <div className="divide-y divide-line">
+                  {appPages.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-ink-muted">
+                      No Flutter app pages configured.
+                    </div>
+                  ) : (
+                    appPages.map(renderToggleRow)
+                  )}
                 </div>
               </div>
-              <div className="divide-y divide-line">
-                {restrictionEntries.length === 0 && features.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-ink-muted">
-                    No feature overrides configured for this institute.
+
+              <div className="panel overflow-hidden">
+                <div className="panel-header">
+                  <div>
+                    <h2 className="text-sm font-display font-semibold text-ink">
+                      Feature Overrides
+                    </h2>
+                    <p className="text-xs text-ink-secondary mt-0.5">
+                      Per-institute allow or deny overrides applied on top of plan entitlements
+                    </p>
                   </div>
-                ) : (
-                  (features.length > 0
-                    ? features.map((f) => {
-                        const key = f.feature_id || f.key || f.id || '';
-                        const entry = restrictionsMap[key];
-                        const isBlocked =
-                          entry === false || entry?.allowed === false || entry?.restricted === true;
-                        return {
-                          key,
-                          routeKey: f.route_key || '',
-                          name: f.feature_name || f.name || key,
-                          allowed: !isBlocked,
-                          reason: entry?.reason || '',
-                        };
-                      })
-                    : restrictionEntries.map(([key, entry]) => ({
-                        key,
-                        routeKey: '',
-                        name: key,
-                        allowed: !(entry === false || entry?.allowed === false || entry?.restricted === true),
-                        reason: entry?.reason || '',
-                      }))
-                  ).map((item) => (
-                    <div
-                      key={item.key}
-                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-hover/50"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-ink truncate">{item.name}</p>
-                        <p className="text-xs font-mono text-ink-muted truncate">
-                          {item.key}
-                          {item.routeKey ? ` · ${item.routeKey}` : ''}
-                          {item.reason ? ` · ${item.reason}` : ''}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <StatusBadge
-                          status={item.allowed ? 'enabled' : 'restricted'}
-                          label={item.allowed ? 'Allowed' : 'Restricted'}
-                        />
-                        {canManage && (
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={item.allowed}
-                            aria-label={`${item.allowed ? 'Restrict' : 'Allow'} ${item.name}`}
-                            disabled={actionLoading}
-                            onClick={() => handleToggleQuickRestriction(item.key, item.allowed)}
-                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50 ${
-                              item.allowed ? 'bg-ok' : 'bg-danger/70'
-                            }`}
-                          >
-                            <span
-                              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                                item.allowed ? 'translate-x-5' : 'translate-x-0'
-                              }`}
-                            />
-                          </button>
-                        )}
-                      </div>
+                </div>
+                <div className="divide-y divide-line">
+                  {featureFlags.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-ink-muted">
+                      No feature overrides configured for this institute.
                     </div>
-                  ))
-                )}
+                  ) : (
+                    featureFlags.map(renderToggleRow)
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1397,7 +1444,8 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
               </form>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* Export Slide-Over */}
         <InstituteExportSidebar
@@ -1673,19 +1721,39 @@ export default function InstitutesView({ user, csrfToken, onNotify }) {
         emptyTitle="No institutes found"
         emptyDescription="No institutes match the active status filter or search term."
         toolbarLeft={
-          <div className="segmented-track overflow-x-auto max-w-full">
-            {STATUS_FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setStatusFilter(f.id)}
-                className={`segmented-item ${
-                  statusFilter === f.id ? 'segmented-item-active' : 'segmented-item-idle'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2.5 max-w-full">
+            <div className="segmented-track overflow-x-auto max-w-full">
+              {STATUS_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setStatusFilter(f.id)}
+                  className={`segmented-item ${
+                    statusFilter === f.id ? 'segmented-item-active' : 'segmented-item-idle'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <select
+              aria-label="Filter by plan"
+              value={planFilter}
+              onChange={(e) => setPlanFilter(e.target.value)}
+              className="field-input !w-auto min-w-[150px] text-xs py-1.5"
+            >
+              <option value="all">All Plans</option>
+              {plans.map((p) => {
+                const pid = String(p.id || p.planId || '').trim().toLowerCase();
+                if (!pid) return null;
+                return (
+                  <option key={pid} value={pid}>
+                    {p.name || p.id}
+                  </option>
+                );
+              })}
+              <option value="unassigned">Unassigned</option>
+            </select>
           </div>
         }
       />
