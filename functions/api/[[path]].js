@@ -57,6 +57,35 @@ export async function onRequest(context) {
   const url = new URL(request.url);
   const path = url.pathname;
 
+  // Public health check endpoint (no auth required) - for monitoring / load balancers
+  if (path === '/api/worker/health' && method === 'GET') {
+    try {
+      const start = Date.now();
+      const baseUrl = String(env.WORKER_API_URL || 'https://ryubreed-cloudflare-worker.bigbhai1wr.workers.dev').replace(/\/+$/, '');
+      const resp = await fetch(`${baseUrl}/health`, {
+        method: 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      });
+      const data = await resp.json().catch(() => ({}));
+      return jsonResponse({
+        success: true,
+        connected: Boolean(data?.status === 'ok' || data?.success !== false),
+        status: data?.status || 'ok',
+        latencyMs: Date.now() - start,
+        details: data,
+      });
+    } catch (err) {
+      return jsonResponse({
+        success: true,
+        connected: false,
+        status: 'offline',
+        latencyMs: Date.now() - start,
+        error: err?.message || 'Worker unreachable',
+      });
+    }
+  }
+
   const session = await readSession(request, env);
   if (!session) {
     return jsonResponse({ success: false, error: 'Authentication required.' }, 401);
