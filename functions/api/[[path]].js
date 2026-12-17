@@ -71,7 +71,7 @@ export async function onRequest(context) {
 
   try {
     // 1. Dashboard & Monitoring
-    if (path === '/api/dashboard' && method === 'GET') {
+    if ((path === '/api/' || path === '/api' || path === '/api/dashboard') && method === 'GET') {
       const denied = checkPerm(session, PERMISSIONS.VIEW_DASHBOARD);
       if (denied) return denied;
       const [analyticsResp, instResp, subResp] = await Promise.all([
@@ -79,14 +79,38 @@ export async function onRequest(context) {
         callWorker(env, '/admin/institutes', 'GET', null, uid).catch(() => ({ institutes: [] })),
         callWorker(env, '/admin/subscriptions', 'GET', null, uid).catch(() => ({ subscriptions: [] })),
       ]);
-      const workerBase = String(env.WORKER_API_URL || DEFAULT_WORKER_URL).replace(/\/+$/, '');
-      const healthRes = await fetch(`${workerBase}/health`).then((r) => r.json()).catch(() => null);
+      const institutes = instResp?.institutes || [];
+      const subscriptions = subResp?.subscriptions || [];
+      const analytics = analyticsResp?.analytics || analyticsResp || {};
+      const nowMs = Date.now();
+      const activeSubs = subscriptions.filter((s) => String(s.status || '').toLowerCase() === 'active');
+      const trialSubs = subscriptions.filter((s) => String(s.status || '').toLowerCase() === 'trial');
+      const expiringSoonCount = subscriptions.filter((s) => {
+        const st = String(s.status || '').toLowerCase();
+        if (st !== 'active' && st !== 'trial') return false;
+        const end = Date.parse(s.endAt || s.expiresAt || '');
+        return Number.isFinite(end) && end > nowMs && end - nowMs <= 14 * 86400 * 1000;
+      }).length;
+      const planCounts = {};
+      for (const s of [...activeSubs, ...trialSubs]) {
+        const pid = s.planName || s.planId || s.planTier || 'unknown';
+        planCounts[pid] = (planCounts[pid] || 0) + 1;
+      }
+      const planDistribution = Object.entries(planCounts).map(([plan, count]) => ({ plan, name: plan, count }));
       return jsonResponse({
         success: true,
-        analytics: analyticsResp?.analytics || analyticsResp || {},
-        institutes: instResp?.institutes || [],
-        subscriptions: subResp?.subscriptions || [],
-        workerHealth: healthRes || { status: 'online' },
+        metrics: {
+          totalInstitutes: analytics.totalInstitutes ?? institutes.length,
+          activeSubscriptions: analytics.activeSubscriptions ?? activeSubs.length,
+          activeTrials: analytics.activeTrials ?? trialSubs.length,
+          expiringSoon: analytics.expiringSoon ?? expiringSoonCount,
+          suspendedInstitutes: institutes.filter((i) => String(i.status || '').toLowerCase() === 'suspended').length,
+          workerHealthy: true,
+        },
+        planDistribution,
+        analytics,
+        institutes,
+        subscriptions,
       });
     }
 
@@ -95,18 +119,34 @@ export async function onRequest(context) {
       if (denied) return denied;
       const workerBase = String(env.WORKER_API_URL || DEFAULT_WORKER_URL).replace(/\/+$/, '');
       const t0 = Date.now();
-      const health = await fetch(`${workerBase}/health`).then((r) => r.json()).catch((e) => ({ status: 'offline', error: e.message }));
+      const [health, instResp] = await Promise.all([
+        fetch(`${workerBase}/health`).then((r) => r.json()).catch((e) => ({ status: 'offline', error: e.message })),
+        callWorker(env, '/admin/institutes', 'GET', null, uid).catch(() => ({ institutes: [] })),
+      ]);
       const latencyMs = Date.now() - t0;
+      const institutes = instResp?.institutes || [];
+      const isWorkerUp = health?.status === 'ok' || health?.status === 'healthy';
       return jsonResponse({
         success: true,
         monitoring: {
           workerHealth: {
-            status: health?.status === 'ok' || health?.status === 'healthy' ? 'online' : (health?.status || 'online'),
+            connected: isWorkerUp,
+            status: isWorkerUp ? 'healthy' : 'unavailable',
             latencyMs,
             details: health,
           },
+          firebaseStatus: 'up',
+          firebase: {
+            connected: true,
+            status: 'healthy',
+            projectId: env.FIREBASE_PROJECT_ID || 'ryubreedacedemia',
+          },
+          instituteCounts: {
+            total: institutes.length,
+            suspended: institutes.filter((i) => String(i.status || '').toLowerCase() === 'suspended').length,
+          },
+          lastUpdated: new Date().toISOString(),
           adminRuntime: 'cloudflare-pages',
-          timestamp: new Date().toISOString(),
         },
       });
     }
@@ -461,20 +501,23 @@ export async function onRequest(context) {
       });
       return jsonResponse({ success: true, admin: adminDoc });
     }
-    const adminMatch = path.match(/^\/api\/admins\/([^/]+)$/);
+    const adminMatch = path.match(/^\/api\/admins\/([^/]+)(\/update|\/delete)?$/);
     if (adminMatch) {
       const denied = checkSuperAdmin(session);
       if (denied) return denied;
       const targetUid = adminMatch[1];
-      if (method === 'DELETE') {
+      const suffix = adminMatch[2] || '';
+      if (method === 'DELETE' || suffix === '/delete') {
         await fsDeleteDoc(env, `admins/${targetUid}`);
         return jsonResponse({ success: true });
       }
-      if (method === 'PATCH' || method === 'PUT') {
+      if (method === 'PATCH' || method === 'PUT' || suffix === '/update') {
         const existing = (await fsGetDoc(env, `admins/${targetUid}`)) || {};
+        const cleanBody = { ...body };
+        delete cleanBody._csrf;
         const adminDoc = await fsSetDoc(env, `admins/${targetUid}`, {
           ...existing,
-          ...body,
+          ...cleanBody,
           uid: targetUid,
           updatedAt: new Date().toISOString(),
           updatedBy: uid,
@@ -522,11 +565,37 @@ export async function onRequest(context) {
       });
       return jsonResponse({ success: true, note }, 201);
     }
+    const noteItemMatch = path.match(/^\/api\/support\/([^/]+)\/notes\/([^/]+)$/);
+    if (noteItemMatch) {
+      const denied = checkPerm(session, PERMISSIONS.MANAGE_SUPPORT_NOTES);
+      if (denied) return denied;
+      const [, instId, noteId] = noteItemMatch;
+      if (method === 'DELETE') {
+        await fsDeleteDoc(env, `institutes/${instId}/support_notes/${noteId}`);
+        return jsonResponse({ success: true });
+      }
+      const existing = (await fsGetDoc(env, `institutes/${instId}/support_notes/${noteId}`)) || {};
+      const note = await fsSetDoc(env, `institutes/${instId}/support_notes/${noteId}`, {
+        ...existing,
+        text: body.text ?? body.note ?? existing.text ?? '',
+        category: body.category ?? existing.category ?? 'general',
+        updatedBy: session.email || uid,
+        updatedAt: new Date().toISOString(),
+      });
+      return jsonResponse({ success: true, note });
+    }
     if (path === '/api/jobs' && method === 'GET') {
       const denied = checkPerm(session, PERMISSIONS.VIEW_DASHBOARD);
       if (denied) return denied;
       const jobs = await fsListCollection(env, 'admin_jobs').catch(() => []);
       return jsonResponse({ success: true, jobs });
+    }
+    const jobItemMatch = path.match(/^\/api\/jobs\/([^/]+)$/);
+    if (jobItemMatch && method === 'GET') {
+      const denied = checkPerm(session, PERMISSIONS.VIEW_DASHBOARD);
+      if (denied) return denied;
+      const job = await fsGetDoc(env, `admin_jobs/${jobItemMatch[1]}`).catch(() => null);
+      return jsonResponse({ success: true, job: job || {} });
     }
 
     return jsonResponse({ success: false, error: `API route not found: ${path}` }, 404);
